@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /jobOrders/{joId} {
+      allow read, write: if true;
+    }
+
+    match /testingAttempts/{attemptId} {
+      allow read, write: if true;
+    }
+
+    match /mriRecords/{mriId} {
+      allow read, write: if true;
+    }
+
+    match /checksheetTemplates/{templateId} {
+      allow read, write: if true;
+    }
+
+    match /workstations/{stationId} {
+      allow read, write: if true;
+    }
+
+    match /auditEvents/{eventId} {
+      allow read, write: if true;
+    }
+
+    match /systemConfig/{configId} {
+      allow read, write: if true;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

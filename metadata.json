@@ -1,0 +1,8 @@
+{
+  "name": "DynoDyn Lite V1",
+  "description": "QA Testing Management Web Application for PT Komatsu Remanufacturing Asia - Realtime inspection, performance testing, and official QA certification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

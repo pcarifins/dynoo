@@ -1,0 +1,125 @@
+export type ComponentGroup = 'Engine' | 'Power Train';
+
+export type JobOrderStatus = 'In GLT' | 'In Performance' | 'Done' | 'MRI Review';
+
+export type GateResult = 'Pending' | 'GOOD' | 'NG';
+
+export type PriorityLevel = 'Normal' | 'Urgent';
+
+export interface JobOrder {
+  id: string; // e.g. "2410007251"
+  joNumber: string;
+  group: ComponentGroup;
+  componentName: string;
+  model: string;
+  serialNumber: string;
+  customer: string;
+  assembler: string;
+  status: JobOrderStatus;
+  gltStatus: GateResult;
+  performanceStatus: GateResult | 'Waiting' | 'Ongoing';
+  assignedStation: string | null; // e.g. "Dyno 1", "Bench 1"
+  assignedStationCode: string | null; // e.g. "D1", "TB1"
+  queueOrder: number;
+  priority: PriorityLevel;
+  receiveDate: string; // ISO string from serverTimestamp
+  assemblyDate: string;
+  gltFinishDate?: string | null;
+  perfFinishDate?: string | null;
+  completedAt?: string | null;
+  gltInspector?: string | null;
+  perfTester?: string | null;
+  notes?: string;
+  createdAt: any;
+  updatedAt: any;
+}
+
+export interface ChecksheetItem {
+  id: string;
+  label: string;
+  unit?: string;
+  type: 'number' | 'boolean' | 'options';
+  min?: number;
+  max?: number;
+  standardText?: string;
+  description?: string;
+  required: boolean;
+}
+
+export interface ChecksheetSection {
+  name: string;
+  items: ChecksheetItem[];
+}
+
+export interface ChecksheetTemplate {
+  id: string;
+  categoryKey: string;
+  title: string;
+  group: ComponentGroup;
+  modelFamilies: string[];
+  sections: ChecksheetSection[];
+  version: string;
+  updatedAt?: any;
+}
+
+export interface TestMeasurementRecord {
+  value: number | string | boolean;
+  min?: number;
+  max?: number;
+  unit?: string;
+  result: 'GOOD' | 'NG' | 'NA';
+}
+
+export interface TestingAttempt {
+  id: string;
+  joId: string;
+  joNumber: string;
+  testType: 'GLT' | 'Performance';
+  attemptNumber: number;
+  stationCode: string;
+  stationName: string;
+  operator: string;
+  measurements: Record<string, TestMeasurementRecord>;
+  overallResult: 'GOOD' | 'NG';
+  notes?: string;
+  evidencePhotoUrl?: string | null;
+  createdAt: any;
+}
+
+export interface MriRecord {
+  id: string;
+  joId: string;
+  joNumber: string;
+  componentName: string;
+  model: string;
+  mriType: 'MRI-A' | 'MRI-B'; // MRI-A = GLT, MRI-B = Performance
+  failedParameters: string[];
+  findings: string;
+  correctiveAction?: string;
+  pic: string;
+  status: 'Open' | 'In Progress' | 'Resolved';
+  approvedBy?: string;
+  createdAt: any;
+  resolvedAt?: any;
+}
+
+export interface Workstation {
+  id: string;
+  code: string; // e.g. D1, TB1, SPV
+  name: string; // e.g. Dyno 1
+  category: 'Command & Governance' | 'Engine Dynamometer Bays' | 'GLT Inspection Gates' | 'Power Train & Bench Stations';
+  roleTag: string; // e.g. OPR-DYNO-1, QC-SUPERVISOR
+  description: string;
+  compatibleGroups: ComponentGroup[];
+  status: 'Idle' | 'Testing' | 'Maintenance';
+  activeJoId?: string | null;
+}
+
+export interface AuditEvent {
+  id: string;
+  action: string;
+  targetId: string;
+  user: string;
+  details: string;
+  timestamp: any;
+}

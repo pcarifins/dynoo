@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "JobOrder": {
+      "title": "JobOrder",
+      "description": "Component Job Order identity and status in the QA testing pipeline",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "joNumber": { "type": "string", "maxLength": 32 },
+        "group": { "type": "string", "enum": ["Engine", "Power Train"] },
+        "componentName": { "type": "string", "maxLength": 100 },
+        "model": { "type": "string", "maxLength": 100 },
+        "serialNumber": { "type": "string", "maxLength": 100 },
+        "customer": { "type": "string", "maxLength": 120 },
+        "assembler": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["In GLT", "In Performance", "Done", "MRI Review"] },
+        "gltStatus": { "type": "string", "enum": ["Pending", "GOOD", "NG"] },
+        "performanceStatus": { "type": "string", "enum": ["Waiting", "Ongoing", "GOOD", "NG"] },
+        "assignedStation": { "type": "string", "maxLength": 60 },
+        "priority": { "type": "string", "enum": ["Normal", "Urgent"] },
+        "queueOrder": { "type": "number" },
+        "receiveDate": { "type": "string", "format": "date-time" },
+        "gltFinishDate": { "type": "string", "format": "date-time" },
+        "perfFinishDate": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "joNumber", "group", "componentName", "model", "status"]
+    },
+    "TestingAttempt": {
+      "title": "TestingAttempt",
+      "description": "Audit record of an individual GLT or Performance testing run",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "joId": { "type": "string" },
+        "joNumber": { "type": "string" },
+        "testType": { "type": "string", "enum": ["GLT", "Performance"] },
+        "attemptNumber": { "type": "number" },
+        "stationId": { "type": "string" },
+        "operator": { "type": "string" },
+        "measurements": { "type": "object" },
+        "overallResult": { "type": "string", "enum": ["GOOD", "NG"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "evidencePhotoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "joId", "joNumber", "testType", "attemptNumber", "overallResult"]
+    },
+    "MriRecord": {
+      "title": "MriRecord",
+      "description": "Material Review Item defect tracking and corrective action record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "joId": { "type": "string" },
+        "joNumber": { "type": "string" },
+        "mriType": { "type": "string", "enum": ["MRI-A", "MRI-B"] },
+        "failedParameters": { "type": "array" },
+        "findings": { "type": "string", "maxLength": 1000 },
+        "correctiveAction": { "type": "string", "maxLength": 1000 },
+        "pic": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Resolved"] },
+        "approvedBy": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "joId", "joNumber", "mriType", "status"]
+    },
+    "ChecksheetTemplate": {
+      "title": "ChecksheetTemplate",
+      "description": "Standard testing specifications and limits for heavy equipment components",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "categoryKey": { "type": "string" },
+        "title": { "type": "string" },
+        "group": { "type": "string", "enum": ["Engine", "Power Train"] },
+        "sections": { "type": "array" },
+        "version": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "categoryKey", "title", "group"]
+    },
+    "Workstation": {
+      "title": "Workstation",
+      "description": "Physical testing bench or gate node status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "category": { "type": "string" },
+        "activeJoId": { "type": "string" },
+        "status": { "type": "string", "enum": ["Idle", "Testing", "Maintenance"] },
+        "utilization": { "type": "number" }
+      },
+      "required": ["id", "code", "name"]
+    },
+    "AuditEvent": {
+      "title": "AuditEvent",
+      "description": "Audit event log for QA traceability",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "user": { "type": "string" },
+        "details": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/jobOrders/{joId}": {
+      "schema": "JobOrder",
+      "description": "Component job order tracking records"
+    },
+    "/testingAttempts/{attemptId}": {
+      "schema": "TestingAttempt",
+      "description": "Historical test attempts and measurements"
+    },
+    "/mriRecords/{mriId}": {
+      "schema": "MriRecord",
+      "description": "Defect logs and corrective action records"
+    },
+    "/checksheetTemplates/{templateId}": {
+      "schema": "ChecksheetTemplate",
+      "description": "Approved component checksheet engineering standards"
+    },
+    "/workstations/{stationId}": {
+      "schema": "Workstation",
+      "description": "Workstation node states and assignments"
+    },
+    "/auditEvents/{eventId}": {
+      "schema": "AuditEvent",
+      "description": "Traceability and compliance audit events"
+    }
+  }
+}
