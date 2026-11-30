@@ -1,16 +1,13 @@
 import {
   collection,
   doc,
-  getDocs,
-  getDoc,
-  setDoc,
+  getDocsFromServer,
+  limit,
   updateDoc,
   onSnapshot,
   query,
-  orderBy,
   serverTimestamp,
   runTransaction,
-  where,
   Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, ensureAuth } from './firebase';
@@ -204,19 +201,6 @@ export async function createJobOrder(data: {
   await ensureAuth();
   const normalizedJoNumber = data.joNumber.trim();
 
-  // Validate duplicate JO number by document ID lookup (fast & non-blocking)
-  try {
-    const docRef = doc(db, COLL_JOB_ORDERS, normalizedJoNumber);
-    const docSnap = await getDoc(docRef);
-    if (docSnap.exists()) {
-      throw new Error(`Job Order number "${normalizedJoNumber}" already exists in the system.`);
-    }
-  } catch (err: any) {
-    if (err.message && err.message.includes('already exists')) {
-      throw err;
-    }
-  }
-
   const id = normalizedJoNumber;
   const now = new Date().toISOString();
 
@@ -243,13 +227,15 @@ export async function createJobOrder(data: {
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, COLL_JOB_ORDERS, id), newJo);
-    return id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${COLL_JOB_ORDERS}/${id}`);
-    throw error;
-  }
+  const joRef = doc(db, COLL_JOB_ORDERS, id);
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(joRef);
+    if (existing.exists()) {
+      throw new Error(`Job Order number "${normalizedJoNumber}" already exists in the system.`);
+    }
+    transaction.set(joRef, newJo);
+  });
+  return id;
 }
 
 export async function submitGltInspection(params: {
@@ -294,6 +280,9 @@ export async function submitGltInspection(params: {
       const joRef = doc(db, COLL_JOB_ORDERS, params.joId);
       const joDoc = await transaction.get(joRef);
       if (!joDoc.exists()) throw new Error('Job Order not found');
+      if (joDoc.data().status !== 'In GLT') {
+        throw new Error('This Job Order is no longer in the GLT queue.');
+      }
 
       const attemptRef = doc(db, COLL_ATTEMPTS, attemptId);
       transaction.set(attemptRef, attemptRecord);
@@ -397,6 +386,13 @@ export async function submitPerformanceTest(params: {
       const joRef = doc(db, COLL_JOB_ORDERS, params.joId);
       const joDoc = await transaction.get(joRef);
       if (!joDoc.exists()) throw new Error('Job Order not found');
+      const job = joDoc.data() as JobOrder;
+      if (job.status !== 'In Performance') {
+        throw new Error('This Job Order is no longer in the performance queue.');
+      }
+      if (job.assignedStationCode && job.assignedStationCode !== params.stationCode) {
+        throw new Error('This Job Order is assigned to a different workstation.');
+      }
 
       const attemptRef = doc(db, COLL_ATTEMPTS, attemptId);
       transaction.set(attemptRef, attemptRecord);
@@ -504,58 +500,37 @@ export async function updatePriority(joId: string, priority: 'Normal' | 'Urgent'
   }
 }
 
-// Seed all 15 Komatsu checksheet categories and baseline workstations if database is empty
+async function seedEmptyCollection<T extends { id: string }>(name: string, records: T[]): Promise<void> {
+  const seedRef = doc(db, 'systemConfig', `initialSeed-${name}`);
+  if (!(await getDocsFromServer(query(collection(db, name), limit(1)))).empty) return;
+
+  const refs = records.map(({ id }) => doc(db, name, id));
+  await runTransaction(db, async (transaction) => {
+    if ((await transaction.get(seedRef)).exists()) return;
+
+    const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+    if (snapshots.some((snapshot) => snapshot.exists())) return;
+
+    records.forEach((record, index) => transaction.set(refs[index], record));
+    transaction.set(seedRef, { createdAt: serverTimestamp() });
+  });
+}
+
 export async function seedInitialDatabaseIfEmpty(): Promise<void> {
   await ensureAuth();
   try {
-    const tmplSnap = await getDocs(collection(db, COLL_TEMPLATES));
-    if (tmplSnap.empty) {
-      console.log('Seeding 15 Komatsu checksheet templates to Firestore...');
-      for (const t of INITIAL_CHECKSHETS) {
-        await setDoc(doc(db, COLL_TEMPLATES, t.id), {
-          ...t,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-
-    const wsSnap = await getDocs(collection(db, COLL_WORKSTATIONS));
-    if (wsSnap.empty) {
-      console.log('Seeding 11 workstations to Firestore...');
-      for (const ws of INITIAL_WORKSTATIONS) {
-        await setDoc(doc(db, COLL_WORKSTATIONS, ws.id), ws);
-      }
-    }
-
-    const joSnap = await getDocs(collection(db, COLL_JOB_ORDERS));
-    if (joSnap.empty || joSnap.docs.length < 20) {
-      console.log('Seeding baseline Job Orders to Firestore...');
-      for (const jo of INITIAL_JOB_ORDERS) {
-        await setDoc(doc(db, COLL_JOB_ORDERS, jo.id), {
-          ...jo,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
-      }
-    }
-
-    const mriSnap = await getDocs(collection(db, COLL_MRI));
-    if (mriSnap.empty) {
-      const initMri: MriRecord = {
-        id: 'MRI-A-2410007280-01',
-        joId: '2410007280',
-        joNumber: '2410007280',
-        componentName: 'Engine Assy',
-        model: 'PC1250-8',
-        mriType: 'MRI-A',
-        failedParameters: ['fuel', 'combustion'],
-        findings: 'Fuel line leak test failed during GLT inspection. Minor diesel seep on high-pressure joint.',
-        pic: 'Agus',
-        status: 'Open',
-        createdAt: Timestamp.fromDate(new Date('2026-10-23T10:15:00.000Z')),
-      };
-      await setDoc(doc(db, COLL_MRI, initMri.id), initMri);
-    }
+    await Promise.all([
+      seedEmptyCollection(COLL_TEMPLATES, INITIAL_CHECKSHETS.map((template) => ({
+        ...template,
+        updatedAt: serverTimestamp(),
+      }))),
+      seedEmptyCollection(COLL_WORKSTATIONS, INITIAL_WORKSTATIONS),
+      seedEmptyCollection(COLL_JOB_ORDERS, INITIAL_JOB_ORDERS.map((job) => ({
+        ...job,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }))),
+    ]);
   } catch (err) {
     console.error('Error verifying or seeding initial data:', err);
   }

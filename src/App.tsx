@@ -172,6 +172,7 @@ export default function App() {
             jobOrders={jobOrders}
             onOpenNewJo={() => setIsNewJoModalOpen(true)}
             onSelectJoForCertificate={(jo) => setSelectedJoForCert(jo)}
+            onOpenMriReview={() => setCurrentView('mri')}
             onExecuteGlt={(jo) => {
               setSelectedJoForGlt(jo);
               setCurrentView('glt');
@@ -195,6 +196,7 @@ export default function App() {
 
         {currentView === 'performance' && (
           <PerformanceAreaView
+            key={currentStation.code}
             jobOrders={jobOrders}
             workstations={workstations}
             templates={templates}

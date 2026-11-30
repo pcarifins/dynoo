@@ -37,6 +37,9 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
   const initialStation = testStations.find((s) => s.code === currentStation.code) || testStations[0];
   const [selectedStationCode, setSelectedStationCode] = useState<string>(initialStation?.code || 'D1');
   const activeStation = testStations.find((s) => s.code === selectedStationCode) || testStations[0];
+  const testStation = selectedJoForPerf?.assignedStationCode
+    ? testStations.find((station) => station.code === selectedJoForPerf.assignedStationCode)
+    : activeStation;
 
   // Checksheet execution state
   const [measurements, setMeasurements] = useState<Record<string, { value: string; result: 'GOOD' | 'NG' | 'NA' }>>({});
@@ -46,7 +49,9 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
   // Filter jobs for this specific test station (Prioritize Urgent to match Screenshot 4)
   const assignedJobs = jobOrders
-    .filter((j) => j.status === 'In Performance' && (j.assignedStationCode === activeStation?.code || (!j.assignedStationCode && activeStation?.code === 'D1')))
+    .filter((j) => activeStation && j.status === 'In Performance' && (
+      j.assignedStationCode === activeStation.code || (!j.assignedStationCode && activeStation.code === 'D1')
+    ))
     .sort((a, b) => {
       if (a.priority === 'Urgent' && b.priority !== 'Urgent') return -1;
       if (b.priority === 'Urgent' && a.priority !== 'Urgent') return 1;
@@ -118,7 +123,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
   const handleSubmitChecksheet = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedJoForPerf || !activeStation || !decision) return;
+    if (!selectedJoForPerf || !testStation || !decision || !isFormComplete || isSubmitting) return;
 
     setIsSubmitting(true);
     try {
@@ -133,8 +138,8 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
       await submitPerformanceTest({
         joId: selectedJoForPerf.id,
         joNumber: selectedJoForPerf.joNumber,
-        stationCode: activeStation.code,
-        stationName: activeStation.name,
+        stationCode: testStation.code,
+        stationName: testStation.name,
         operator: activeOperatorName || 'Dyno Operator',
         measurements: formattedMeasurements,
         overallResult: decision,
@@ -155,7 +160,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
     ? currentTmpl.sections.reduce((acc, s) => acc + s.items.length, 0) 
     : 0;
   const filledItemsCount = Object.values(measurements).filter((m) => m.value.trim() !== '').length;
-  const isFormComplete = filledItemsCount >= totalItemsCount && decision !== null;
+  const isFormComplete = totalItemsCount > 0 && filledItemsCount >= totalItemsCount && decision !== null;
 
   return (
     <div className="space-y-6">
@@ -281,7 +286,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
       <div className="space-y-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">
-            My Workbench - {activeStation.name} ({assignedJobs.length} units)
+            My Workbench - {activeStation?.name || 'No workstation available'} ({assignedJobs.length} units)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Sistem menyajikan urutan prioritas sesuai instruksi Supervisor. Mulai pengujian dan isi checksheet pada unit di urutan teratas.
@@ -322,7 +327,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                       <td className="py-3.5 px-4">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          <span>{activeStation.name}</span>
+                          <span>{activeStation?.name}</span>
                         </span>
                       </td>
 
@@ -391,7 +396,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                 {assignedJobs.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-xs text-slate-400">
-                      No Job Orders currently queued on {activeStation.name}.
+                      No Job Orders currently queued at this workstation.
                     </td>
                   </tr>
                 )}
@@ -419,7 +424,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1 bg-slate-100 text-slate-700 px-3 py-1 text-xs font-semibold rounded-md border border-slate-200">
-                  <span>Dynotest</span>
+                  <span>{testStation?.name || 'Workstation unavailable'}</span>
                 </div>
                 <button
                   onClick={() => onSelectJoForPerf(null)}
@@ -577,9 +582,9 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isFormComplete}
+                    disabled={isSubmitting || !isFormComplete || !testStation}
                     className={`px-5 py-2 text-xs font-semibold rounded-lg transition-colors shadow-2xs flex items-center gap-1.5 ${
-                      isFormComplete && !isSubmitting
+                      isFormComplete && !isSubmitting && testStation
                         ? 'bg-neutral-800 hover:bg-neutral-900 text-white cursor-pointer'
                         : 'bg-neutral-500 text-white/80 cursor-not-allowed'
                     }`}
