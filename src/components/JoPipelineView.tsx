@@ -7,6 +7,7 @@ interface JoPipelineViewProps {
   jobOrders: JobOrder[];
   onOpenNewJo: () => void;
   onSelectJoForCertificate: (jo: JobOrder) => void;
+  onOpenMriReview: () => void;
   onExecuteGlt: (jo: JobOrder) => void;
   onExecutePerf: (jo: JobOrder) => void;
 }
@@ -26,6 +27,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   jobOrders,
   onOpenNewJo,
   onSelectJoForCertificate,
+  onOpenMriReview,
   onExecuteGlt,
   onExecutePerf,
 }) => {
@@ -283,7 +285,8 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                     onClick={() => {
                       if (jo.status === 'Done') onSelectJoForCertificate(jo);
                       else if (jo.status === 'In GLT') onExecuteGlt(jo);
-                      else onExecutePerf(jo);
+                      else if (jo.status === 'In Performance') onExecutePerf(jo);
+                      else if (jo.status === 'MRI Review') onOpenMriReview();
                     }}
                     className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                   >
