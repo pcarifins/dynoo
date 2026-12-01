@@ -27,6 +27,7 @@ export interface RetestAuthorization {
 }
 
 export interface ActiveTest {
+  sheetRevisionId?: string;
   testType: 'GLT' | 'Performance';
   startedAt: Timestamp | null;
   operatorUid: string;
@@ -34,6 +35,7 @@ export interface ActiveTest {
 }
 
 export interface JobOrder {
+  productId?: string;
   receivedAt?: Timestamp;
   gltGoodAt?: Timestamp;
   finalGoodAt?: Timestamp;
@@ -110,6 +112,7 @@ export interface TestMeasurementRecord {
 }
 
 export interface TestingAttempt {
+  sheetRevisionId?: string;
   startedAt?: Timestamp;
   finishedAt?: Timestamp;
   retest?: RetestAuthorization | null;

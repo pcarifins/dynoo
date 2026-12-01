@@ -12,7 +12,8 @@ import { PerformanceAreaView } from './components/PerformanceAreaView';
 import { SupervisorDispatchView } from './components/SupervisorDispatchView';
 import { RetestReview } from './components/RetestReview';
 import { ServerClock } from './components/ProcessTiming';
-import { QaMasterView } from './components/QaMasterView';
+import { AdminCenter } from './components/AdminCenter';
+import { DigitalChecksheet } from './components/DigitalChecksheet';
 import { NetflixCapacityView } from './components/NetflixCapacityView';
 import { NewJoModal } from './components/NewJoModal';
 import { AccessPage, StaffSignIn } from './components/StaffSignIn';
@@ -256,19 +257,24 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
         {view === 'glt' && <GltGateView uid={uid} jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
-          onOpenNewJo={openReceiving} selectedJoForGlt={gltOrder} onSelectJoForGlt={setGltOrder} />}
+          onOpenNewJo={openReceiving} selectedJoForGlt={gltOrder?.productId ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
         {view === 'performance' && <PerformanceAreaView uid={uid} key={currentStation.code} jobOrders={jobOrders}
           workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
-          canSubmit={canOperate} selectedJoForPerf={perfOrder} onSelectJoForPerf={setPerfOrder} />}
+          canSubmit={canOperate} selectedJoForPerf={perfOrder?.productId ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
         {view === 'supervisor' && canDispatch && <SupervisorDispatchView jobOrders={jobOrders} workstations={workstations} />}
         {view === 'retest' && canDispatch && <RetestReview jobs={jobOrders.filter((job) => ['Retest Review', 'MRI Review'].includes(job.status))} />}
-        {view === 'qamaster' && canManageTemplates && <QaMasterView templates={templates} />}
+        {view === 'qamaster' && canManageTemplates && <AdminCenter role={profile.role} uid={uid} stations={workstations} />}
       </main>
       <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-600">
         DynoDyn Lite V1 · Live queues and up to {recentHistoryLimit} recent completed orders
       </footer>
       <StationHubModal isOpen={stationHub} onClose={() => setStationHub(false)} stations={availableStations}
         currentStation={currentStation} onSelectStation={selectStation} />
+      {view === 'glt' && gltOrder?.productId && <DigitalChecksheet key={gltOrder.id} selected={gltOrder}
+        current={jobsById.get(gltOrder.id)} station={currentStation.code} uid={uid} process="GLT" close={() => setGltOrder(null)} />}
+      {view === 'performance' && perfOrder?.productId && <DigitalChecksheet key={perfOrder.id} selected={perfOrder}
+        current={jobsById.get(perfOrder.id)} station={perfOrder.assignedStationCode ?? currentStation.code}
+        uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
       <NewJoModal isOpen={newJo} onClose={() => setNewJo(false)} />
       {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>

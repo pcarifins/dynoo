@@ -53,6 +53,7 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
               {attempt.testType} #{attempt.attemptNumber} · {attempt.overallResult} · {formatFirestoreTimestamp(attempt.createdAt)}
             </summary>
             <p className="my-2 text-slate-600">{attempt.operator} · {attempt.stationName}</p>
+            {attempt.sheetRevisionId && <p className="mb-2 text-slate-600">Approved snapshot {attempt.sheetRevisionId}</p>}
             {attempt.templateVersion && <p className="mb-2 text-slate-600">Template version {attempt.templateVersion}</p>}
             <p className="my-2">{attempt.retest ? 'Retest process' : 'First-pass process'} · {formatDuration(durationBetween(attempt.startedAt, attempt.finishedAt))}</p>
             <p>Start · {formatFirestoreTimestamp(attempt.startedAt)} WITA</p>

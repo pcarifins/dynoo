@@ -148,3 +148,5 @@ export const submitPerformanceTest = trackWrite((service, input: Parameters<Work
 export const startTest = trackWrite((service, input: Parameters<Workflow['startTest']>[0]) => service.startTest(input));
 export const authorizeRetest = trackWrite((service, input: Parameters<Workflow['authorizeRetest']>[0]) => service.authorizeRetest(input));
 export const initializeMasterData = trackWrite((service) => service.initializeMasterData());
+
+export const submitDigital = trackWrite((service, input: Parameters<Workflow['submitDigital']>[0]) => service.submitDigital(input));

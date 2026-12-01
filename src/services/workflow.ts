@@ -1,3 +1,4 @@
+import { bindingId, evaluateSheet, type Sheet } from './checksheets';
 import { collection, doc, runTransaction, serverTimestamp, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
 import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../data/initialTemplates';
 import type { ComponentGroup, PriorityLevel, StaffProfile, StaffRole, TestMeasurementRecord } from '../types';
@@ -13,6 +14,7 @@ export function readStaffProfile(data?: DocumentData): StaffProfile | null {
 }
 
 interface NewOrder {
+  productId?: string;
   joNumber: string;
   group: ComponentGroup;
   componentName: string;
@@ -79,7 +81,13 @@ export function createWorkflow(db: Firestore, uid: string) {
       await authorized(tx, canReceive);
       const ref = orderRef(id);
       if ((await tx.get(ref)).exists()) throw new Error(`Job order "${id}" already exists.`);
+      if (input.productId) {
+        const product = (await tx.get(doc(db, 'catalogProducts', input.productId))).data();
+        if (!product?.active || product.group !== input.group || product.component !== input.componentName.trim() ||
+          product.unitModel !== input.model.trim()) throw new Error('The selected product no longer matches the job order.');
+      }
       tx.set(ref, {
+        ...(input.productId ? { productId: input.productId } : {}),
         id, joNumber: id, group: input.group,
         componentName: input.componentName.trim(), model: input.model.trim(),
         serialNumber: input.serialNumber.trim(), customer: input.customer?.trim() ?? '',
@@ -122,10 +130,15 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (!glt && (order.gltStatus !== 'GOOD' || order.assignedStationCode !== station.code)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }
+      const sheet = order.productId
+        ? (await tx.get(doc(db, 'sheetBindings', bindingId(order.productId, input.testType)))).data()
+        : undefined;
+      if (order.productId && !sheet?.sheetId) throw new Error('Quality Engineering must publish a checksheet for this product and process.');
       const count = glt ? 'gltAttempts' : 'performanceAttempts';
       const first = glt ? 'firstGltStartedAt' : 'firstPerformanceStartedAt';
       tx.update(orderRef(input.joId), {
-        activeTest: { testType: input.testType, startedAt: serverTimestamp(), operatorUid: uid, stationCode: station.code },
+        activeTest: { testType: input.testType, startedAt: serverTimestamp(), operatorUid: uid, stationCode: station.code,
+          ...(sheet ? { sheetRevisionId: sheet.sheetId } : {}) },
         ...((order[count] ?? 0) === 0 ? { [first]: serverTimestamp() } : {}),
         workflowVersion: input.workflowVersion + 1,
         updatedAt: serverTimestamp(),
@@ -140,6 +153,7 @@ export function createWorkflow(db: Firestore, uid: string) {
     overallResult: 'GOOD' | 'NG',
     failedParameters: string[],
     template?: { id: string; version: string },
+    digital?: { revisionId: string; answers: Record<string, unknown> },
   ) {
     const attempt = doc(collection(db, 'testingAttempts'));
     await runTransaction(db, async (tx) => {
@@ -156,7 +170,20 @@ export function createWorkflow(db: Firestore, uid: string) {
           active.stationCode !== input.stationCode) {
         throw new Error('Start this test at your workstation before submitting its checksheet.');
       }
-      if (template) {
+      let digitalParts = 0;
+      if (order.productId) {
+        if (!digital || digital.revisionId !== active.sheetRevisionId) throw new Error('Submit the approved revision pinned to this run.');
+        const sheet = (await tx.get(doc(db, 'sheetRevisions', digital.revisionId))).data() as Sheet | undefined;
+        if (!sheet || sheet.productId !== order.productId || sheet.process !== testType) throw new Error('Invalid checksheet revision.');
+        const judged = evaluateSheet(sheet, digital.answers);
+        digitalParts = Math.ceil(sheet.fields.length / 4);
+        measurements = judged.measurements;
+        overallResult = judged.result;
+        failedParameters = judged.failed;
+        template = { id: sheet.templateId, version: String(sheet.templateRevision) };
+      } else if (digital) {
+        throw new Error('This job order uses the legacy checksheet.');
+      } else if (template) {
         const saved = (await tx.get(doc(db, 'checksheetTemplates', template.id))).data();
         if (!saved || saved.version !== template.version || saved.group !== order.group) {
           throw new Error('The checksheet template changed. Reopen the job order.');
@@ -173,8 +200,13 @@ export function createWorkflow(db: Firestore, uid: string) {
         stationCode: station.code, stationName: station.name, operatorUid: uid, operator: staff.displayName,
         measurements, overallResult, failedParameters: failures, notes, createdAt: serverTimestamp(),
         startedAt: active.startedAt, finishedAt: serverTimestamp(), retest: order.retest ?? null,
+        ...(digital ? { sheetRevisionId: digital.revisionId } : {}),
         templateId: template?.id ?? null, templateVersion: template?.version ?? null,
       });
+
+      for (let part = 0; part < digitalParts; part++) {
+        tx.set(doc(db, 'sheetChecks', `${attempt.id}--${part}`), { attemptId: attempt.id, part, checkedAt: serverTimestamp() });
+      }
 
       const gateFields = glt
         ? { lastGltFinishedAt: serverTimestamp(), gltStatus: overallResult, gltInspector: staff.displayName, ...(failed ? {} : { gltFinishDate: serverTimestamp() }) }
@@ -219,6 +251,10 @@ export function createWorkflow(db: Firestore, uid: string) {
     return submitTest(input, 'Performance', input.measurements, input.overallResult, failed, {
       id: input.templateId, version: input.templateVersion,
     });
+  }
+
+  function submitDigital(input: GateSubmission & { testType: 'GLT' | 'Performance'; revisionId: string; answers: Record<string, unknown> }) {
+    return submitTest(input, input.testType, {}, 'GOOD', [], undefined, input);
   }
 
   async function authorizeRetest(input: { joId: string; workflowVersion: number; correctiveAction: string }) {
@@ -277,5 +313,5 @@ export function createWorkflow(db: Firestore, uid: string) {
     return templateCount + workstationCount;
   }
 
-  return { createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
+  return { submitDigital, createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
 }

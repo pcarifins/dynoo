@@ -125,7 +125,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
             }`}
           >
-            <span>QA Master</span>
+            <span>Admin Center</span>
           </button>
           )}
         </div>

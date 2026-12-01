@@ -1,4 +1,8 @@
-import React, { useState } from 'react';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { getFirebase } from '../services/firebase';
+import { listCatalog } from '../services/catalog';
+import type { Product } from '../services/checksheets';
+import React, { useEffect, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
 
@@ -19,6 +23,29 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [priority, setPriority] = useState<'Normal' | 'Urgent'>('Normal');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [assemblers, setAssemblers] = useState<{ id: string; name: string }[]>([]);
+  const [catalogRequired, setCatalogRequired] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [productId, setProductId] = useState('');
+  const [assembler, setAssembler] = useState('');
+  const product = catalog.find((entry) => entry.id === productId);
+  useEffect(() => {
+    if (!isOpen) return;
+    let alive = true;
+    setReady(false); setErrorMsg('');
+    const { db } = getFirebase();
+    Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
+      getDocFromServer(doc(db, 'systemConfig', 'checksheets'))]).then(([products, staff, config]) => {
+      if (!alive) return;
+      setCatalog(products.filter((entry) => entry.active) as Product[]);
+      setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
+      setCatalogRequired(config.data()?.enabled === true);
+      setReady(true);
+    }, (cause) => { if (alive) setErrorMsg(cause.message); });
+    return () => { alive = false; };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -68,13 +95,19 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       return;
     }
 
+    if (!ready || (catalogRequired && !product)) {
+      setErrorMsg('Select an active Product Master record.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await createJobOrder({
         joNumber: joNumber.trim(),
-        group,
-        componentName,
-        model,
+        ...(product ? { productId: product.id } : {}),
+        group: product?.group ?? group,
+        componentName: product?.component ?? componentName,
+        model: product?.unitModel ?? model,
+        assembler,
         serialNumber: serialNumber.trim(),
         priority,
       });
@@ -131,6 +164,19 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
           
           {/* JO Number & Group */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block text-sm">Product Master
+              <select className="block w-full rounded border p-2" required={catalogRequired} value={productId}
+                onChange={(event) => setProductId(event.target.value)}>
+                <option value="">{catalogRequired ? 'Select product and model' : 'Use existing reception fields'}</option>
+                {catalog.map((entry) => <option key={entry.id} value={entry.id}>{entry.unitModel} · {entry.component}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Assembler
+              <select className="block w-full rounded border p-2" value={assembler} onChange={(event) => setAssembler(event.target.value)}>
+                <option value="">Select assembler</option>
+                {assemblers.map((entry) => <option key={entry.id}>{entry.name}</option>)}
+              </select>
+            </label>
             <div>
               <label className="block text-xs font-bold text-slate-900 mb-1">
                 Job Order (JO) Number *
@@ -148,7 +194,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               </span>
             </div>
 
-            <div>
+            {!product && <div>
               <label className="block text-xs font-bold text-slate-900 mb-1">
                 Component Group *
               </label>
@@ -164,11 +210,11 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                 <option value="Engine">Engine</option>
                 <option value="Power Train">Power Train</option>
               </select>
-            </div>
+            </div>}
           </div>
 
           {/* Component Name & Unit Model */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {!product && <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-900 mb-1">
                 Component Name *
@@ -202,7 +248,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                 ))}
               </select>
             </div>
-          </div>
+          </div>}
 
           {/* Serial Number & Delivery Priority */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -257,14 +303,14 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              disabled={isSubmitting}
+              disabled={isSubmitting || !ready}
               className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !ready}
               className="px-5 py-2 text-xs font-bold bg-[#0F2744] hover:bg-slate-800 text-amber-400 rounded-lg transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
             >
               {isSubmitting ? (
