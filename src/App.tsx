@@ -1,3 +1,5 @@
+import { UatAssistant } from './components/UatAssistant';
+import { isUatOrder, stagingPage } from './services/uat';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -61,7 +63,7 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
     return onSnapshot(doc(db, 'staff', user.uid), { includeMetadataChanges: true }, (snapshot) => {
       setWaitingForServer(snapshot.metadata.fromCache);
       if (snapshot.metadata.fromCache) return;
-      const profile = readStaffProfile(snapshot.data());
+      const profile = snapshot.data()?.uatOnly === true ? null : readStaffProfile(snapshot.data());
       setAccess(profile ? { uid: user.uid, profile } : null);
       setAccessError(profile ? '' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
     }, (error) => {
@@ -141,11 +143,14 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
   }
 
   const jobsById = new Map<string, JobOrder>();
-  for (const job of [...rows('completedOrders'), ...rows('activeOrders')]) jobsById.set(job.id, job);
+  for (const job of [...rows('completedOrders'), ...rows('activeOrders')]) {
+    if (!isUatOrder(job.id)) jobsById.set(job.id, job);
+  }
   const jobOrders = [...jobsById.values()].sort((a, b) => (Date.parse(b.receiveDate) || 0) - (Date.parse(a.receiveDate) || 0));
   const workstations = rows('workstations');
   const templates = rows('templates');
 
+  const canRunUat = profile.role === 'admin' && stagingPage();
   const canOperate = profile.role === 'operator';
   const canDispatch = profile.role === 'supervisor' || profile.role === 'admin';
   const canManageTemplates = profile.role === 'qaMaster' || profile.role === 'admin';
@@ -230,6 +235,7 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
               className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-50">
               Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}
             </button>}
+            {canRunUat && <button type="button" onClick={() => setView('uat')} className="rounded border px-2 py-1">UAT Assistant</button>}
             <button type="button" onClick={onSignOut} className="rounded-md border border-slate-300 px-2 py-1">Sign out</button>
           </div>
         </div>
@@ -239,6 +245,7 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
         {actionMessage && <p role="status" className="text-sm text-emerald-700">{actionMessage}</p>}
         {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}
 
+        {view === 'uat' && canRunUat && <UatAssistant stations={workstations} templates={templates} />}
         {view === 'dashboard' && <DashboardView jobOrders={jobOrders} workstations={workstations}
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
           onOpenNewJo={openReceiving} onNavigateToCapacity={() => selectView('capacity')} />}
