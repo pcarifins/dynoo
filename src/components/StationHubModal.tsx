@@ -184,7 +184,7 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
                     <span>Engine Dynamometer & Cyl Bays</span>
                   </div>
                   <span className="text-[11px] text-amber-700 bg-amber-50 px-2 py-0.2 rounded-full font-medium">
-                    4 Bays • MRI-B
+                    4 Bays
                   </span>
                 </div>
 
@@ -232,7 +232,7 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
                     <span>GLT Inspection Gates</span>
                   </div>
                   <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.2 rounded-full font-medium">
-                    MRI-A
+                    Leak Testing
                   </span>
                 </div>
 
@@ -297,7 +297,7 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
                     <span>Power Train & Bench Stations</span>
                   </div>
                   <span className="text-[11px] text-blue-700 bg-blue-50 px-2 py-0.2 rounded-full font-medium">
-                    4 Benches • MRI-B
+                    4 Benches
                   </span>
                 </div>
 

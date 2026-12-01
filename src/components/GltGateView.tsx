@@ -11,7 +11,10 @@ import {
 import { JobOrder, Workstation } from '../types';
 import { calculateAging, formatFirestoreTimestamp, submitGltInspection } from '../services/db';
 
+import { ProcessControls, canFinishRun, useServerNow } from './ProcessTiming';
+
 interface GltGateViewProps {
+  uid: string;
   jobOrders: JobOrder[];
   currentStation: Workstation;
   canSubmit: boolean;
@@ -21,6 +24,7 @@ interface GltGateViewProps {
 }
 
 export const GltGateView: React.FC<GltGateViewProps> = ({
+  uid,
   jobOrders,
   currentStation,
   canSubmit,
@@ -28,6 +32,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
   selectedJoForGlt,
   onSelectJoForGlt,
 }) => {
+  const serverNow = useServerNow();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Checksheet form state matching Screenshot 18
@@ -73,15 +78,19 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
     setChecks((previous) => ({ ...previous, [key]: value }));
   }
 
+  const liveOrder = jobOrders.find((job) => job.id === selectedJoForGlt?.id);
+  const canFinish = !!selectedJoForGlt && canFinishRun(selectedJoForGlt, liveOrder, uid, currentStation.code, 'GLT');
+
   async function handleSubmitChecksheet(event: React.FormEvent) {
     event.preventDefault();
+    if (!canFinish || !liveOrder) return;
     if (!selectedJoForGlt || !canTest(selectedJoForGlt) ||
         fuel === null || water === null || combustion === null || lubrication === null) return;
     setError('');
     setIsSubmitting(true);
     try {
       await submitGltInspection({
-        joId: selectedJoForGlt.id, workflowVersion: selectedJoForGlt.workflowVersion ?? 0,
+        joId: selectedJoForGlt.id, workflowVersion: liveOrder.workflowVersion ?? 0,
         stationCode: currentStation.code, checks: { fuel, water, combustion, lubrication }, notes,
       });
       onSelectJoForGlt(null);
@@ -128,7 +137,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
       {/* Queue Cards Grid (Matches Screenshot 32 exact layout) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {gltQueue.map((job) => {
-          const aging = calculateAging(job.receiveDate);
+          const aging = calculateAging(job.receivedAt, serverNow);
 
           return (
             <div
@@ -249,6 +258,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
             </div>
 
             <form onSubmit={handleSubmitChecksheet} className="p-6 space-y-6 max-h-[78vh] overflow-y-auto">
+              <ProcessControls selected={selectedJoForGlt} current={liveOrder} station={currentStation.code} uid={uid} type="GLT" />
               
               {/* Section 1: GLT Inspection */}
               <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-2xs">
@@ -464,7 +474,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
                     </div>
                     <div>
                       <div className="text-xs font-bold text-slate-900">
-                        Dinyatakan Not Good (Masuk MRI)
+                        Dinyatakan Not Good (Perlu otorisasi retest)
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         Terdapat defect/anomali yang memerlukan penanganan
@@ -517,7 +527,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isFormComplete || !canTest(selectedJoForGlt)}
+                    disabled={!canFinish || isSubmitting || !isFormComplete || !canTest(selectedJoForGlt)}
                     className={`px-5 py-2 text-xs font-semibold rounded-lg transition-colors shadow-2xs ${
                       isFormComplete && !isSubmitting
                         ? 'bg-neutral-800 hover:bg-neutral-900 text-white cursor-pointer'

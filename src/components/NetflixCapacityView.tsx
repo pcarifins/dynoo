@@ -1,3 +1,4 @@
+import { useServerNow } from './ProcessTiming';
 import React, { useState, useEffect } from 'react';
 import { 
   Tv, 
@@ -46,6 +47,7 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
   onExecutePerf,
   onBackToStandard,
 }) => {
+  const serverNow = useServerNow();
   const [filterLane, setFilterLane] = useState<'ALL' | 'GLT' | 'ENGINE' | 'POWERTRAIN'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRoom, setSelectedRoom] = useState<Workstation | null>(null);
@@ -142,7 +144,7 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
   // Render a Netflix Room Card
   const renderRoomCard = (station: Workstation, laneType: 'GLT' | 'ENGINE' | 'POWERTRAIN') => {
     const { activeJob, queuedJobs, isOccupied, capacityPct } = getRoomData(station);
-    const aging = activeJob ? calculateAging(activeJob.gltFinishDate || activeJob.receiveDate) : null;
+    const aging = activeJob ? calculateAging(station.category === 'GLT Inspection Gates' ? activeJob.receivedAt : activeJob.gltGoodAt, serverNow) : null;
 
     // Filter by search query
     if (searchQuery.trim()) {

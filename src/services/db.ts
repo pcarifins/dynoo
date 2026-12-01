@@ -2,7 +2,7 @@ import {
   collection, doc, getDocFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
   type DocumentData, type Firestore, type Query, type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import type { ChecksheetTemplate, JobOrder, MriRecord, TestingAttempt, Workstation } from '../types';
+import type { ChecksheetTemplate, JobOrder, TestingAttempt, Workstation } from '../types';
 import { getFirebase } from './firebase';
 import { createWorkflow } from './workflow';
 
@@ -16,14 +16,14 @@ function asDate(value: unknown): Date | undefined {
 export function formatFirestoreTimestamp(value: unknown) {
   const date = asDate(value);
   return date ? new Intl.DateTimeFormat('en-GB', {
-    dateStyle: 'medium', timeStyle: 'short',
+    dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Makassar',
   }).format(date) : '–';
 }
 
-export function calculateAging(value: unknown) {
+export function calculateAging(value: unknown, now?: number) {
   const date = asDate(value);
-  if (!date) return { text: '–', hours: 0, isOverdue: false };
-  const minutes = Math.floor(Math.max(0, Date.now() - date.getTime()) / 60000);
+  if (!date || now === undefined) return { text: '–', hours: 0, isOverdue: false };
+  const minutes = Math.floor(Math.max(0, now - date.getTime()) / 60000);
   const hours = minutes / 60;
   const text = hours < 1 ? `${minutes}m` : hours < 24
     ? `${Math.floor(hours)}h ${minutes % 60}m` : `${Math.floor(hours / 24)} days`;
@@ -44,6 +44,9 @@ function readJob(id: string, data: DocumentData): JobOrder {
     perfFinishDate: asDate(data.perfFinishDate)?.toISOString() ?? null,
     completedAt: asDate(data.completedAt)?.toISOString() ?? null,
     workflowVersion: data.workflowVersion ?? 0,
+    receivedAt: data.receiveDate instanceof Timestamp ? data.receiveDate : undefined,
+    gltGoodAt: data.gltFinishDate instanceof Timestamp ? data.gltFinishDate : undefined,
+    finalGoodAt: data.completedAt instanceof Timestamp ? data.completedAt : undefined,
   } as JobOrder;
 }
 
@@ -52,8 +55,6 @@ export type FeedData = {
   completedOrders: JobOrder[];
   workstations: Workstation[];
   templates: ChecksheetTemplate[];
-  openMri: MriRecord[];
-  resolvedMri: MriRecord[];
 };
 
 export type Feed = keyof FeedData;
@@ -65,7 +66,6 @@ export const recentHistoryLimit = 100;
 
 export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db) {
   const jobs = collection(db, 'jobOrders');
-  const mri = collection(db, 'mriRecords');
 
   function listen<K extends Feed>(feed: K, source: Query, map: (doc: QueryDocumentSnapshot) => FeedData[K][number]) {
     return onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
@@ -80,14 +80,12 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
     });
   }
 
-  const job = (row: QueryDocumentSnapshot) => readJob(row.id, row.data());
+  const job = (row: QueryDocumentSnapshot) => ({ ...readJob(row.id, row.data()), pendingTiming: row.metadata.hasPendingWrites });
   const subscriptions = [
-    listen('activeOrders', query(jobs, where('status', 'in', ['In GLT', 'In Performance', 'MRI Review'])), job),
+    listen('activeOrders', query(jobs, where('status', 'in', ['In GLT', 'In Performance', 'MRI Review', 'Retest Review'])), job),
     listen('completedOrders', query(jobs, where('status', '==', 'Done'), orderBy('completedAt', 'desc'), limit(recentHistoryLimit)), job),
     listen('workstations', collection(db, 'workstations'), entity<Workstation>),
     listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>),
-    listen('openMri', query(mri, where('status', 'in', ['Open', 'In Progress'])), entity<MriRecord>),
-    listen('resolvedMri', query(mri, where('status', '==', 'Resolved'), orderBy('resolvedAt', 'desc'), limit(recentHistoryLimit)), entity<MriRecord>),
   ];
   return () => subscriptions.forEach((stop) => stop());
 }
@@ -147,5 +145,6 @@ export const createJobOrder = trackWrite((service, input: Parameters<Workflow['c
 export const allocateWorkstation = trackWrite((service, input: Parameters<Workflow['allocateWorkstation']>[0]) => service.allocateWorkstation(input));
 export const submitGltInspection = trackWrite((service, input: Parameters<Workflow['submitGltInspection']>[0]) => service.submitGltInspection(input));
 export const submitPerformanceTest = trackWrite((service, input: Parameters<Workflow['submitPerformanceTest']>[0]) => service.submitPerformanceTest(input));
-export const resolveMriRecord = trackWrite((service, input: Parameters<Workflow['resolveMriRecord']>[0]) => service.resolveMriRecord(input));
+export const startTest = trackWrite((service, input: Parameters<Workflow['startTest']>[0]) => service.startTest(input));
+export const authorizeRetest = trackWrite((service, input: Parameters<Workflow['authorizeRetest']>[0]) => service.authorizeRetest(input));
 export const initializeMasterData = trackWrite((service) => service.initializeMasterData());

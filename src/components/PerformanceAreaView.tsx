@@ -11,7 +11,10 @@ import {
 import { JobOrder, Workstation, ChecksheetTemplate, TestMeasurementRecord } from '../types';
 import { calculateAging, formatFirestoreTimestamp, submitPerformanceTest } from '../services/db';
 
+import { ProcessControls, canFinishRun, useServerNow } from './ProcessTiming';
+
 interface PerformanceAreaViewProps {
+  uid: string;
   jobOrders: JobOrder[];
   workstations: Workstation[];
   templates: ChecksheetTemplate[];
@@ -22,6 +25,7 @@ interface PerformanceAreaViewProps {
 }
 
 export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
+  uid,
   jobOrders,
   workstations,
   templates,
@@ -30,6 +34,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
   selectedJoForPerf,
   onSelectJoForPerf,
 }) => {
+  const serverNow = useServerNow();
   const testStations = workstations.filter(
     (w) => w.category === 'Engine Dynamometer Bays' || w.category === 'Power Train & Bench Stations'
   );
@@ -91,8 +96,12 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
     required.every((item) => !!measurements[item.id]?.value.trim()) && decision !== null &&
     (!anyFailed || decision === 'NG') && (decision !== 'NG' || anyFailed || !!notes.trim());
 
+  const liveOrder = jobOrders.find((job) => job.id === selectedJoForPerf?.id);
+  const canFinish = !!selectedJoForPerf && canFinishRun(selectedJoForPerf, liveOrder, uid, activeStation?.code ?? '', 'Performance');
+
   async function handleSubmitChecksheet(event: React.FormEvent) {
     event.preventDefault();
+    if (!canFinish || !liveOrder) return;
     if (!canSubmit || !selectedJoForPerf || !activeStation || !currentTmpl || !decision || !isFormComplete) return;
     setError('');
     setIsSubmitting(true);
@@ -110,7 +119,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
         };
       }
       await submitPerformanceTest({
-        joId: selectedJoForPerf.id, workflowVersion: selectedJoForPerf.workflowVersion ?? 0,
+        joId: selectedJoForPerf.id, workflowVersion: liveOrder.workflowVersion ?? 0,
         stationCode: activeStation.code, measurements: formatted, overallResult: decision, notes,
         templateId: currentTmpl.id, templateVersion: currentTmpl.version,
       });
@@ -219,10 +228,10 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Total MRI */}
+        {/* Card 4: Retest review */}
         <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
           <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Total MRI</span>
+            <span>Retest review</span>
             <span className="text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
               <AlertCircle className="w-3 h-3 text-red-600" />
               <span>Defects</span>
@@ -265,12 +274,12 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                   <th className="py-3.5 px-4 font-normal">Assembler</th>
                   <th className="py-3.5 px-4 font-normal">Time In (GLT Out)</th>
                   <th className="py-3.5 px-4 font-normal">Aging Status</th>
-                  <th className="py-3.5 px-4 font-normal text-center">MRI-B</th>
+                  <th className="py-3.5 px-4 font-normal text-center">Performance NG</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {assignedJobs.map((job) => {
-                  const aging = calculateAging(job.gltFinishDate || job.receiveDate);
+                  const aging = calculateAging(job.gltGoodAt, serverNow);
 
                   return (
                     <tr 
@@ -402,6 +411,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
             </div>
 
             <form onSubmit={handleSubmitChecksheet} className="p-6 space-y-6 max-h-[78vh] overflow-y-auto">
+              <ProcessControls selected={selectedJoForPerf} current={liveOrder} station={activeStation?.code ?? ''} uid={uid} type="Performance" />
               
               {/* Dynamic Checksheet Sections */}
               {currentTmpl.sections.map((sec, sIdx) => (
@@ -512,7 +522,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                     </div>
                     <div>
                       <div className="text-xs font-bold text-slate-900">
-                        Dinyatakan Not Good (Masuk MRI)
+                        Dinyatakan Not Good (Perlu otorisasi retest)
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         Terdapat defect/anomali yang memerlukan penanganan
@@ -556,7 +566,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isFormComplete}
+                    disabled={!canFinish || isSubmitting || !isFormComplete}
                     className={`px-5 py-2 text-xs font-semibold rounded-lg transition-colors shadow-2xs flex items-center gap-1.5 ${
                       isFormComplete && !isSubmitting
                         ? 'bg-neutral-800 hover:bg-neutral-900 text-white cursor-pointer'

@@ -79,6 +79,9 @@ const read = async (db, path, id) => (await getDocFromServer(doc(db, path, id)))
 const job = (id) => read(supervisor.db, 'jobOrders', id);
 const glt = (joId, workflowVersion, checks = goodChecks) => ({ joId, workflowVersion, checks, stationCode: 'GLT-E', notes: '' });
 
+const startGlt = (joId, workflowVersion, client = operator, stationCode = 'GLT-E') =>
+  client.workflow.startTest({ joId, workflowVersion, testType: 'GLT', stationCode });
+
 async function attempts(joId) {
   const source = query(collection(supervisor.db, 'testingAttempts'), where('joId', '==', joId), limit(50));
   return (await getDocsFromServer(source)).docs.map((entry) => entry.data());
@@ -86,7 +89,8 @@ async function attempts(joId) {
 
 async function readyForPerformance(label) {
   const id = await operator.workflow.createJobOrder(registration(idFor(label)));
-  await operator.workflow.submitGltInspection(glt(id, 0));
+  await startGlt(id, 0);
+  await operator.workflow.submitGltInspection(glt(id, 1));
   return id;
 }
 
@@ -180,20 +184,26 @@ test('only a valid GLT transition and one immutable attempt survive a two-client
   await denied(updateDoc(doc(operator.db, 'jobOrders', id), {
     status: 'In Performance', gltStatus: 'GOOD', workflowVersion: 1, updatedAt: serverTimestamp(),
   }));
-  await assert.rejects(otherOperator.workflow.submitGltInspection({ ...glt(id, 0), stationCode: 'GLT-PT' }), /incompatible/);
-  await assert.rejects(supervisor.workflow.submitGltInspection(glt(id, 0)), /role/);
-  const results = await Promise.allSettled([
-    operator.workflow.submitGltInspection(glt(id, 0)),
-    otherOperator.workflow.submitGltInspection(glt(id, 0)),
-  ]);
-  assert.equal((results.filter((entry) => entry.status === 'fulfilled')).length, 1);
+  await assert.rejects(operator.workflow.submitGltInspection(glt(id, 0)), /Start this test/);
+  await assert.rejects(startGlt(id, 0, otherOperator, 'GLT-PT'), /incompatible/);
+  await assert.rejects(startGlt(id, 0, supervisor), /role/);
+  const starts = await Promise.allSettled([startGlt(id, 0), startGlt(id, 0, otherOperator)]);
+  assert.equal(starts.filter((entry) => entry.status === 'fulfilled').length, 1);
+  const active = (await job(id)).activeTest;
+  const winner = active.operatorUid === operator.uid ? operator : otherOperator;
+  const loser = winner === operator ? otherOperator : operator;
+  assert.ok(active.startedAt instanceof Timestamp);
+  await assert.rejects(loser.workflow.submitGltInspection(glt(id, 1)), /Start this test/);
+  const results = await Promise.allSettled([winner.workflow.submitGltInspection(glt(id, 1)), winner.workflow.submitGltInspection(glt(id, 1))]);
+  assert.equal(results.filter((entry) => entry.status === 'fulfilled').length, 1);
   assert.equal((await job(id)).status, 'In Performance');
   const [attempt] = await attempts(id);
   assert.equal((await attempts(id)).length, 1);
   assert.equal(attempt.attemptNumber, 1);
   assert.ok(([operator.uid, otherOperator.uid]).includes(attempt.operatorUid));
   assert.equal(attempt.operator, attempt.operatorUid === operator.uid ? 'operator' : 'otherOperator');
-  assert.equal(attempt.createdAt.isEqual((await job(id)).gltFinishDate), true);
+  assert.ok(attempt.finishedAt.isEqual((await job(id)).gltFinishDate));
+  assert.ok(attempt.startedAt.isEqual(active.startedAt));
   await denied(updateDoc(doc(operator.db, 'testingAttempts', attempt.id), { operator: 'Altered' }));
   await denied(deleteDoc(doc(admin.db, 'testingAttempts', attempt.id)));
   await denied(getDocsFromServer(collection(supervisor.db, 'testingAttempts')));
@@ -201,6 +211,12 @@ test('only a valid GLT transition and one immutable attempt survive a two-client
 
 test('rules reject a forged identity, a contradicted GLT result and a standalone attempt', async () => {
   const id = await operator.workflow.createJobOrder(registration(idFor('FORGED')));
+  await denied(updateDoc(doc(operator.db, 'jobOrders', id), {
+    activeTest: { testType: 'GLT', operatorUid: operator.uid, stationCode: 'GLT-E', startedAt: Timestamp.fromMillis(0) },
+    firstGltStartedAt: serverTimestamp(), updatedAt: serverTimestamp(), workflowVersion: 1,
+  }));
+  await startGlt(id, 0);
+  const startedAt = (await job(id)).activeTest.startedAt;
   const orderRef = doc(operator.db, 'jobOrders', id);
 
   function batchAttempt(label, operatorUid, fuel = true, linked = true) {
@@ -213,11 +229,12 @@ test('rules reject a forged identity, a contradicted GLT result and a standalone
       id: attemptRef.id, joId: id, joNumber: id, testType: 'GLT', attemptNumber: 1,
       stationCode: 'GLT-E', stationName: 'GLT Engine Gate', operatorUid, operator: 'operator',
       measurements, overallResult: 'GOOD', failedParameters: [], notes: '', createdAt: serverTimestamp(),
-      templateId: null, templateVersion: null,
+      templateId: null, templateVersion: null, startedAt, finishedAt: serverTimestamp(), retest: null,
     });
     if (linked) batch.update(orderRef, {
       status: 'In Performance', gltStatus: 'GOOD', gltInspector: 'operator', gltFinishDate: serverTimestamp(),
-      gltAttempts: 1, workflowVersion: 1, lastAttemptId: attemptRef.id, openMriId: null, updatedAt: serverTimestamp(),
+      gltAttempts: 1, workflowVersion: 2, lastAttemptId: attemptRef.id, activeTest: null, retest: null,
+      lastGltFinishedAt: serverTimestamp(), updatedAt: serverTimestamp(),
     });
     return batch.commit();
   }
@@ -228,56 +245,63 @@ test('rules reject a forged identity, a contradicted GLT result and a standalone
   assert.equal((await attempts(id)).length, 0);
 });
 
-test('GLT failure, MRI review and retest retain complete history and reject stale forms', async () => {
+test('GLT NG, corrective action, and retry are timed without creating MRI documents', async () => {
   const id = await operator.workflow.createJobOrder(registration(idFor('GLT-RETEST')));
-  await operator.workflow.submitGltInspection(glt(id, 0, { ...goodChecks, fuel: false }));
+  await startGlt(id, 0);
+  await operator.workflow.submitGltInspection(glt(id, 1, { ...goodChecks, fuel: false }));
   const failed = await job(id);
-  assert.equal(failed.status, 'MRI Review');
-  const mriId = failed.openMriId;
-  const mriRef = doc(supervisor.db, 'mriRecords', mriId);
-  assert.equal((await read(supervisor.db, 'mriRecords', mriId)).mriType, 'MRI-A');
-  await denied(updateDoc(mriRef, {
-    status: 'Resolved', correctiveAction: 'Unlinked', approvedBy: 'supervisor', approvedByUid: supervisor.uid, resolvedAt: serverTimestamp(),
-  }));
-  const resolution = { mriId, joId: id, correctiveAction: 'Replaced seal' };
-  await assert.rejects(operator.workflow.resolveMriRecord(resolution), /role/);
-  await supervisor.workflow.resolveMriRecord(resolution);
-  await assert.rejects(supervisor.workflow.resolveMriRecord(resolution), /no longer linked/);
-  await assert.rejects(operator.workflow.submitGltInspection(glt(id, 0)), /changed/);
-  await operator.workflow.submitGltInspection(glt(id, 2));
+  assert.equal(failed.status, 'Retest Review');
+  const failedAttempt = (await attempts(id))[0];
+  assert.ok(failedAttempt.finishedAt.isEqual(failed.lastGltFinishedAt));
+  assert.equal(failed.gltFinishDate, undefined);
+  assert.equal((await getDocsFromServer(collection(admin.db, 'mriRecords'))).size, 0);
+  const resolution = { joId: id, workflowVersion: 2, correctiveAction: 'Replaced seal' };
+  await assert.rejects(operator.workflow.authorizeRetest(resolution), /role/);
+  await supervisor.workflow.authorizeRetest(resolution);
+  await assert.rejects(supervisor.workflow.authorizeRetest(resolution), /no longer/);
+  await assert.rejects(startGlt(id, 0), /changed/);
+  await startGlt(id, 3);
+  await operator.workflow.submitGltInspection(glt(id, 4));
   const saved = await attempts(id);
   assert.deepEqual(saved.map((entry) => entry.attemptNumber).sort(), [1, 2]);
-  assert.equal((await read(supervisor.db, 'mriRecords', mriId)).approvedByUid, supervisor.uid);
-  await denied(updateDoc(mriRef, { findings: 'Rewrite' }));
-  await denied(deleteDoc(doc(admin.db, 'mriRecords', mriId)));
+  const retest = saved.find((entry) => entry.attemptNumber === 2);
+  assert.equal(retest.retest.authorizedByUid, supervisor.uid);
+  assert.equal(retest.retest.correctiveAction, 'Replaced seal');
+  assert.ok(retest.retest.previousFinishedAt.isEqual(failedAttempt.finishedAt));
+  assert.ok(retest.startedAt.toMillis() >= retest.retest.authorizedAt.toMillis());
+  assert.ok((await job(id)).firstGltStartedAt.isEqual(failedAttempt.startedAt));
+  await denied(setDoc(doc(admin.db, 'mriRecords', failedAttempt.id), { status: 'Open' }));
 }, 15000);
 
-test('Performance requires a supervisor-assigned compatible station and can complete after MRI-B retest', async () => {
+test('Performance requires a supervisor-assigned compatible station and can complete after retest', async () => {
   const id = await readyForPerformance('PERFORMANCE');
-  const allocate = { joId: id, workflowVersion: 1, stationCode: 'D1', queueOrder: 5 };
+  const allocate = { joId: id, workflowVersion: 2, stationCode: 'D1', queueOrder: 5 };
   const items = performanceTemplate.sections.flatMap((section) => section.items);
   const measurements = Object.fromEntries(items.map((item) => [
     item.id, { value: item.type === 'number' ? (item.min ?? item.max ?? 1) : 'OK', result: 'GOOD' },
   ]));
   const submission = {
-    joId: id, workflowVersion: 1, stationCode: 'D1', measurements, overallResult: 'GOOD', notes: '',
+    joId: id, workflowVersion: 2, stationCode: 'D1', measurements, overallResult: 'GOOD', notes: '',
     templateId: performanceTemplate.id, templateVersion: performanceTemplate.version,
   };
   await assert.rejects(operator.workflow.submitPerformanceTest(submission), /assigned/);
   await assert.rejects(operator.workflow.allocateWorkstation(allocate), /role/);
   await assert.rejects(supervisor.workflow.allocateWorkstation({ ...allocate, stationCode: 'TB1' }), /incompatible/);
   await supervisor.workflow.allocateWorkstation(allocate);
-  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 2 }), /not assigned/);
-  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 2, stationCode: 'D2' }), /assigned/);
+  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 3 }), /not assigned/);
+  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 3, stationCode: 'D2' }), /assigned/);
   const failedMeasurements = { ...measurements, [items[0].id]: { value: -1, result: 'NG' } };
   assert.throws(() => operator.workflow.submitPerformanceTest({ ...submission, measurements: failedMeasurements }), /cannot be submitted as GOOD/);
-  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 2, overallResult: 'NG', measurements: failedMeasurements });
+  const start = (workflowVersion) => operator.workflow.startTest({ joId: id, stationCode: 'D1', testType: 'Performance', workflowVersion });
+  await start(3);
+  await assert.rejects(supervisor.workflow.allocateWorkstation({ ...allocate, workflowVersion: 4 }), /already started/);
+  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4, overallResult: 'NG', measurements: failedMeasurements });
   const failed = await job(id);
-  assert.equal(failed.status, 'MRI Review');
-  assert.equal((await read(supervisor.db, 'mriRecords', failed.openMriId)).mriType, 'MRI-B');
-  await supervisor.workflow.resolveMriRecord({ mriId: failed.openMriId, joId: id, correctiveAction: 'Corrected fault' });
-  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4 });
-  await assert.rejects(operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4 }), /changed/);
+  assert.equal(failed.status, 'Retest Review');
+  await supervisor.workflow.authorizeRetest({ workflowVersion: 5, joId: id, correctiveAction: 'Corrected fault' });
+  await start(6);
+  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 7 });
+  await assert.rejects(operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 7 }), /changed/);
   const completed = await job(id);
   assert.equal(completed.status, 'Done');
   assert.ok(completed.completedAt instanceof Timestamp);
@@ -321,13 +345,16 @@ test('realtime workspace feeds detect changes across clients, cached snapshots a
       entry.fromCache === false && entry.rows.some((order) => order.id === id));
     assert.equal(active.pending, false);
     assert.match(active.rows.find((order) => order.id === id).receiveDate, /Z$/);
-    await operator.workflow.submitGltInspection(glt(id, 0));
+    await startGlt(id, 0);
+    await waitFor((entry) => entry.feed === 'activeOrders' && entry.fromCache === false &&
+      entry.rows.some((order) => order.id === id && order.activeTest?.startedAt));
+    await operator.workflow.submitGltInspection(glt(id, 1));
     await waitFor((entry) => entry.feed === 'activeOrders' && entry.fromCache === false &&
       entry.rows.some((order) => order.id === id && order.status === 'In Performance'));
     await disableNetwork(supervisor.db);
     const pendingAssignment = updateDoc(doc(supervisor.db, 'jobOrders', id), {
       assignedStation: 'Dyno 1', assignedStationCode: 'D1', queueOrder: 1,
-      workflowVersion: 2, updatedAt: serverTimestamp(),
+      workflowVersion: 3, updatedAt: serverTimestamp(),
     });
     try {
       await waitFor((entry) => entry.feed === 'activeOrders' && entry.pending &&
@@ -344,3 +371,43 @@ test('realtime workspace feeds detect changes across clients, cached snapshots a
     await enableNetwork(supervisor.db);
   }
 }, 20000);
+
+test('server clock sample is server stamped and scoped to the signed-in UID', async () => {
+  const ref = doc(operator.db, 'clockSamples', operator.uid);
+  await denied(setDoc(ref, { at: Timestamp.fromMillis(0) }));
+  await setDoc(ref, { at: serverTimestamp() });
+  assert.ok((await getDocFromServer(ref)).data().at instanceof Timestamp);
+  await denied(getDocFromServer(doc(supervisor.db, 'clockSamples', operator.uid)));
+});
+
+test('legacy MRI review can resume via its immutable NG attempt and leaves MRI history untouched', async () => {
+  const id = await operator.workflow.createJobOrder(registration(idFor('LEGACY')));
+  const original = idFor('LEGACY-ATTEMPT');
+  async function seed(path, fields, mask = []) {
+    const endpoint = new URL(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/${path}`);
+    mask.forEach((name) => endpoint.searchParams.append('updateMask.fieldPaths', name));
+    const response = await fetch(endpoint, {
+      method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    });
+    assert.ok(response.ok, await response.text());
+  }
+  const text = (stringValue) => ({ stringValue });
+  await seed('testingAttempts/' + original, { joId: text(id), testType: text('GLT'), overallResult: text('NG') });
+  await seed('mriRecords/' + original, { joId: text(id), status: text('Open'), findings: text('Legacy inspection') });
+  const changes = { status: text('MRI Review'), gltStatus: text('NG'), lastAttemptId: text(original),
+    openMriId: text(original), gltAttempts: { integerValue: '1' } };
+  await seed('jobOrders/' + id, changes, Object.keys(changes));
+  await supervisor.workflow.authorizeRetest({ joId: id, workflowVersion: 0, correctiveAction: 'Legacy seal replaced' });
+  assert.equal((await job(id)).retest.previousFinishedAt, null);
+  assert.equal((await job(id)).firstGltStartedAt, undefined);
+  await startGlt(id, 1);
+  await operator.workflow.submitGltInspection(glt(id, 2));
+  const historical = await read(admin.db, 'mriRecords', original);
+  assert.equal(historical.status, 'Open');
+  assert.equal(historical.findings, 'Legacy inspection');
+  await denied(deleteDoc(doc(admin.db, 'mriRecords', original)));
+  const retest = (await attempts(id)).find((entry) => entry.retest);
+  assert.equal(retest.retest.previousFinishedAt, null);
+  assert.equal((await job(id)).firstGltStartedAt, undefined);
+});

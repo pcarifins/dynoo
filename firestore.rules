@@ -42,10 +42,6 @@ service cloud.firestore {
       return /databases/$(database)/documents/testingAttempts/$(id);
     }
 
-    function mriPath(id) {
-      return /databases/$(database)/documents/mriRecords/$(id);
-    }
-
     function stationKey(code) {
       return 'ws-' + code.lower();
     }
@@ -97,29 +93,42 @@ service cloud.firestore {
 
     function dispatch(before, after) {
       return before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
-        only(['assignedStation', 'assignedStationCode', 'queueOrder', 'workflowVersion', 'updatedAt']) &&
+        before.get('activeTest', null) == null && only(['assignedStation', 'assignedStationCode', 'queueOrder', 'workflowVersion', 'updatedAt']) &&
         after.queueOrder is int && after.queueOrder >= 1 && after.queueOrder <= 999 &&
         validStation(after.assignedStationCode, after.assignedStation, before.group,
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
     }
 
-    function linkedMri(id, joId) {
-      return !exists(mriPath(id)) && getAfter(mriPath(id)).data.joId == joId &&
-        getAfter(mriPath(id)).data.status == 'Open';
+    function started(before, after, profile) {
+      let run = after.activeTest;
+      let glt = run.testType == 'GLT';
+      let marker = glt ? 'firstGltStartedAt' : 'firstPerformanceStartedAt';
+      let count = glt ? 'gltAttempts' : 'performanceAttempts';
+      return before.get('activeTest', null) == null && before.get('openMriId', null) == null &&
+        only(['activeTest', marker, 'workflowVersion', 'updatedAt']) &&
+        run.keys().hasOnly(['testType', 'startedAt', 'operatorUid', 'stationCode']) &&
+        run.operatorUid == request.auth.uid && run.startedAt == request.time &&
+        run.stationCode in profile.stationCodes &&
+        (before.get(count, 0) == 0 ? after[marker] == request.time : after.get(marker, null) == before.get(marker, null)) &&
+        ((glt && before.status == 'In GLT' && before.gltStatus == 'Pending' &&
+          validStation(run.stationCode, station(run.stationCode).name, before.group, ['GLT Inspection Gates'])) ||
+         (run.testType == 'Performance' && before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
+          before.performanceStatus in ['Waiting', 'Ongoing'] && before.assignedStationCode == run.stationCode &&
+          validStation(run.stationCode, before.assignedStation, before.group,
+            ['Engine Dynamometer Bays', 'Power Train & Bench Stations'])));
     }
 
-    function gateOutcome(attempt, mriId, job) {
-      return (attempt.overallResult == 'NG' && job.status == 'MRI Review' && job.openMriId == mriId &&
-          linkedMri(mriId, attempt.joId)) ||
-        (attempt.overallResult == 'GOOD' && job.openMriId == null &&
-          job.status == (attempt.testType == 'GLT' ? 'In Performance' : 'Done'));
+    function gateOutcome(attempt, job) {
+      return job.activeTest == null && job.retest == null &&
+        job.status == (attempt.overallResult == 'NG' ? 'Retest Review' :
+          (attempt.testType == 'GLT' ? 'In Performance' : 'Done'));
     }
 
     function gltTransition(before, after, attempt, name) {
       return before.status == 'In GLT' && before.gltStatus == 'Pending' &&
         only(['status', 'gltStatus', 'gltInspector', 'gltFinishDate', 'gltAttempts',
-          'lastAttemptId', 'openMriId', 'workflowVersion', 'updatedAt']) &&
-        after.gltStatus == attempt.overallResult && after.gltInspector == name &&
+          'lastAttemptId', 'activeTest', 'retest', 'lastGltFinishedAt', 'workflowVersion', 'updatedAt']) &&
+        after.lastGltFinishedAt == request.time && after.gltStatus == attempt.overallResult && after.gltInspector == name &&
         after.gltAttempts == before.get('gltAttempts', 0) + 1 && attempt.attemptNumber == after.gltAttempts &&
         (attempt.overallResult == 'GOOD'
           ? after.gltFinishDate == request.time
@@ -130,8 +139,8 @@ service cloud.firestore {
       return before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
         before.performanceStatus in ['Waiting', 'Ongoing'] && before.assignedStationCode == attempt.stationCode &&
         only(['status', 'performanceStatus', 'perfTester', 'perfFinishDate', 'completedAt', 'performanceAttempts',
-          'lastAttemptId', 'openMriId', 'workflowVersion', 'updatedAt']) &&
-        after.performanceStatus == attempt.overallResult && after.perfTester == name &&
+          'lastAttemptId', 'activeTest', 'retest', 'lastPerformanceFinishedAt', 'workflowVersion', 'updatedAt']) &&
+        after.lastPerformanceFinishedAt == request.time && after.performanceStatus == attempt.overallResult && after.perfTester == name &&
         after.performanceAttempts == before.get('performanceAttempts', 0) + 1 &&
         attempt.attemptNumber == after.performanceAttempts &&
         (attempt.overallResult == 'GOOD'
@@ -145,23 +154,29 @@ service cloud.firestore {
       let attempt = getAfter(attemptPath(id)).data;
       return !exists(attemptPath(id)) &&
         attempt.id == id && attempt.joId == joId && attempt.operatorUid == request.auth.uid &&
-        gateOutcome(attempt, id, after) &&
+        gateOutcome(attempt, after) &&
         ((attempt.testType == 'GLT' && gltTransition(before, after, attempt, name)) ||
          (attempt.testType == 'Performance' && performanceTransition(before, after, attempt, name)));
     }
 
-    function reopenForRetest(joId, before, after) {
-      let id = before.openMriId;
-      let mri = get(mriPath(id)).data;
-      let resolved = getAfter(mriPath(id)).data;
-      return before.lastAttemptId == id &&
-        after.openMriId == null && mri.joId == joId && mri.status in ['Open', 'In Progress'] &&
-        resolved.status == 'Resolved' && resolved.resolvedAt == request.time &&
-        ((mri.mriType == 'MRI-A' && before.gltStatus == 'NG' && after.status == 'In GLT' && after.gltStatus == 'Pending' &&
-          only(['status', 'gltStatus', 'openMriId', 'workflowVersion', 'updatedAt'])) ||
-         (mri.mriType == 'MRI-B' && before.performanceStatus == 'NG' && after.status == 'In Performance' &&
+    function reopenForRetest(joId, before, after, profile) {
+      let attempt = get(attemptPath(before.lastAttemptId)).data;
+      let approval = after.retest;
+      return attempt.joId == joId && attempt.overallResult == 'NG' &&
+        (before.status != 'MRI Review' || before.get('openMriId', null) == before.lastAttemptId) &&
+        before.get('activeTest', null) == null && before.get('retest', null) == null &&
+        after.openMriId == null &&
+        approval.keys().hasOnly(['previousAttemptId', 'previousFinishedAt', 'authorizedAt', 'authorizedByUid',
+          'authorizedBy', 'correctiveAction']) &&
+        approval.previousAttemptId == before.lastAttemptId &&
+        approval.previousFinishedAt == attempt.get('finishedAt', null) && approval.authorizedAt == request.time &&
+        approval.authorizedByUid == request.auth.uid && approval.authorizedBy == profile.displayName &&
+        text(approval.correctiveAction, 1, 4000) &&
+        ((attempt.testType == 'GLT' && before.gltStatus == 'NG' && after.status == 'In GLT' && after.gltStatus == 'Pending' &&
+          only(['status', 'gltStatus', 'openMriId', 'retest', 'workflowVersion', 'updatedAt'])) ||
+         (attempt.testType == 'Performance' && before.performanceStatus == 'NG' && after.status == 'In Performance' &&
           after.performanceStatus == 'Waiting' &&
-          only(['status', 'performanceStatus', 'openMriId', 'workflowVersion', 'updatedAt'])));
+          only(['status', 'performanceStatus', 'openMriId', 'retest', 'workflowVersion', 'updatedAt'])));
     }
 
     function updateOrder(joId, profile) {
@@ -170,11 +185,13 @@ service cloud.firestore {
       let attemptId = after.get('lastAttemptId', null);
       return validProfile(profile) &&
         (profile.role == 'operator'
-          ? before.get('openMriId', null) == null && text(attemptId, 1, 128) &&
-            attemptId != before.get('lastAttemptId', null) && linkedAttemptTransition(joId, before, after, profile.displayName)
+          ? (before.get('activeTest', null) == null
+              ? started(before, after, profile)
+              : text(attemptId, 1, 128) && attemptId != before.get('lastAttemptId', null) &&
+                linkedAttemptTransition(joId, before, after, profile.displayName))
           : profile.role in ['supervisor', 'admin'] &&
-            (before.status == 'MRI Review'
-              ? text(before.get('openMriId', null), 1, 128) && reopenForRetest(joId, before, after)
+            (before.status in ['Retest Review', 'MRI Review']
+              ? text(before.get('lastAttemptId', null), 1, 128) && reopenForRetest(joId, before, after, profile)
               : dispatch(before, after)));
     }
 
@@ -211,10 +228,13 @@ service cloud.firestore {
       return allowedRole(profile, ['operator']) &&
         data.keys().hasOnly(['id', 'joId', 'joNumber', 'testType', 'attemptNumber', 'stationCode', 'stationName',
           'operatorUid', 'operator', 'measurements', 'overallResult', 'failedParameters', 'notes', 'createdAt',
-          'templateId', 'templateVersion']) &&
+          'templateId', 'templateVersion', 'startedAt', 'finishedAt', 'retest']) &&
         data.id == id && data.joNumber == before.joNumber &&
         data.operatorUid == request.auth.uid && data.operator == profile.displayName &&
         data.stationCode in profile.stationCodes && data.createdAt == request.time &&
+        data.finishedAt == request.time && data.startedAt == before.activeTest.startedAt &&
+        before.activeTest.operatorUid == request.auth.uid && before.activeTest.stationCode == data.stationCode &&
+        before.activeTest.testType == data.testType && data.retest == before.get('retest', null) &&
         data.attemptNumber is int && data.attemptNumber > 0 &&
         data.measurements is map && data.measurements.size() > 0 && data.measurements.size() <= 150 &&
         data.failedParameters is list && data.failedParameters.size() <= 150 && text(data.notes, 0, 4000) &&
@@ -226,34 +246,6 @@ service cloud.firestore {
         after.updatedAt == request.time &&
         ((data.testType == 'GLT' && gltAttempt(data, before)) ||
          (data.testType == 'Performance' && performanceAttempt(data, before)));
-    }
-
-    function openMri(id, data, profile) {
-      let attempt = getAfter(attemptPath(id)).data;
-      let job = getAfter(orderPath(data.joId)).data;
-      return allowedRole(profile, ['operator']) &&
-        data.keys().hasOnly(['id', 'attemptId', 'joId', 'joNumber', 'componentName', 'model', 'mriType',
-          'failedParameters', 'findings', 'pic', 'openedBy', 'status', 'createdAt']) &&
-        data.id == id && data.attemptId == id && data.joNumber == job.joNumber &&
-        data.componentName == job.componentName && data.model == job.model &&
-        data.openedBy == request.auth.uid && data.pic == profile.displayName &&
-        data.status == 'Open' && data.createdAt == request.time && text(data.findings, 1, 4000) &&
-        attempt.joId == data.joId && attempt.createdAt == request.time && attempt.overallResult == 'NG' &&
-        attempt.failedParameters == data.failedParameters && !exists(attemptPath(id)) &&
-        data.mriType == (attempt.testType == 'GLT' ? 'MRI-A' : 'MRI-B') &&
-        job.status == 'MRI Review' && job.openMriId == id && job.lastAttemptId == id;
-    }
-
-    function resolveMri(id, before, after, profile) {
-      let jobBefore = get(orderPath(before.joId)).data;
-      let jobAfter = getAfter(orderPath(before.joId)).data;
-      return allowedRole(profile, ['supervisor', 'admin']) && before.status in ['Open', 'In Progress'] &&
-        only(['status', 'correctiveAction', 'approvedBy', 'approvedByUid', 'resolvedAt']) &&
-        after.status == 'Resolved' && after.resolvedAt == request.time &&
-        text(after.correctiveAction, 1, 4000) && after.approvedByUid == request.auth.uid &&
-        after.approvedBy == profile.displayName &&
-        jobBefore.status == 'MRI Review' && jobBefore.openMriId == id && jobBefore.lastAttemptId == id &&
-        jobAfter.openMriId == null && jobAfter.updatedAt == request.time;
     }
 
     match /staff/{uid} {
@@ -274,8 +266,12 @@ service cloud.firestore {
 
     match /mriRecords/{id} {
       allow read: if activeStaff();
-      allow create: if passwordUser() && openMri(id, request.resource.data, staff());
-      allow update: if passwordUser() && resolveMri(id, resource.data, request.resource.data, staff());
+    }
+
+    match /clockSamples/{uid} {
+      allow get: if activeStaff() && request.auth.uid == uid;
+      allow create, update: if activeStaff() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
     }
 
     match /checksheetTemplates/{id} {

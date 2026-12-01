@@ -101,14 +101,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
 
           <button
-            onClick={() => onSelectView('mri')}
+            onClick={() => onSelectView('retest')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              currentView === 'mri'
+              currentView === 'retest'
                 ? 'bg-slate-100 text-slate-900 border border-slate-200 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
             }`}
           >
-            <span>MRI Review</span>
+            <span>Retest Review</span>
             {urgentCount > 0 && (
               <span className="bg-red-500 text-white text-[10px] px-1.5 py-0.2 rounded-full font-bold">
                 {urgentCount}
@@ -232,20 +232,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               <span>Capacity</span>
             </button>
-
-            {/* Notification Bell with Red Badge "1" */}
-            <div className="relative">
-              <button
-                onClick={() => onSelectView('mri')}
-                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
-                title="Notifications"
-              >
-                <Bell className="w-4 h-4 text-slate-700" />
-              </button>
-              <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
-                {urgentCount}
-              </span>
-            </div>
 
             {/* Station / User Profile Button (Click triggers 11-node hub) */}
             <button

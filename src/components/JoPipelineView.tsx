@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Search, ArrowUpDown, ChevronUp, ChevronDown } from 'lucide-react';
+import { LiveElapsed, useServerNow } from './ProcessTiming';
+import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
 import { formatFirestoreTimestamp, calculateAging, findJobOrder } from '../services/db';
 
@@ -11,17 +13,6 @@ interface JoPipelineViewProps {
   onExecutePerf: (jo: JobOrder) => void;
 }
 
-function getGltLeadtime(receiveDate?: string | null, gltFinishDate?: string | null): string {
-  if (!receiveDate || !gltFinishDate) return '-';
-  const start = new Date(receiveDate).getTime();
-  const end = new Date(gltFinishDate).getTime();
-  const diffMs = Math.max(0, end - start);
-  const hours = Math.floor(diffMs / (1000 * 60 * 60));
-  const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  if (hours === 0 && mins === 0) return '-';
-  return `${hours}h ${mins}m`;
-}
-
 export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   jobOrders,
   onOpenNewJo,
@@ -29,8 +20,9 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   onExecuteGlt,
   onExecutePerf,
 }) => {
+  const serverNow = useServerNow();
   const [productFilter, setProductFilter] = useState<'All' | 'Engine' | 'Power Train'>('All');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'In GLT' | 'In Performance' | 'Done' | 'Overdue' | 'MRI Review'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'In GLT' | 'In Performance' | 'Done' | 'Overdue' | 'Retest Review'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [lookupError, setLookupError] = useState('');
@@ -55,8 +47,8 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   const inGltCount = jobOrders.filter((j) => j.status === 'In GLT').length;
   const inPerfCount = jobOrders.filter((j) => j.status === 'In Performance').length;
   const closedCount = jobOrders.filter((j) => j.status === 'Done').length;
-  const overdueCount = jobOrders.filter((j) => calculateAging(j.receiveDate).isOverdue && j.status !== 'Done').length;
-  const mriCount = jobOrders.filter((j) => j.status === 'MRI Review').length;
+  const overdueCount = jobOrders.filter((j) => calculateAging(j.receivedAt, serverNow).isOverdue && j.status !== 'Done').length;
+  const reviewCount = jobOrders.filter((j) => ['MRI Review', 'Retest Review'].includes(j.status)).length;
 
   const filteredJobs = jobOrders.filter((jo) => {
     if (productFilter !== 'All' && jo.group !== productFilter) return false;
@@ -64,9 +56,9 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
     if (statusFilter === 'In GLT' && jo.status !== 'In GLT') return false;
     if (statusFilter === 'In Performance' && jo.status !== 'In Performance') return false;
     if (statusFilter === 'Done' && jo.status !== 'Done') return false;
-    if (statusFilter === 'MRI Review' && jo.status !== 'MRI Review') return false;
+    if (statusFilter === 'Retest Review' && !['MRI Review', 'Retest Review'].includes(jo.status)) return false;
     if (statusFilter === 'Overdue') {
-      const aging = calculateAging(jo.receiveDate);
+      const aging = calculateAging(jo.receivedAt, serverNow);
       if (!aging.isOverdue || jo.status === 'Done') return false;
     }
 
@@ -194,15 +186,15 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
           </button>
 
           <button
-            onClick={() => setStatusFilter('MRI Review')}
+            onClick={() => setStatusFilter('Retest Review')}
             className={`px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors flex items-center gap-1.5 ${
-              statusFilter === 'MRI Review'
+              statusFilter === 'Retest Review'
                 ? 'bg-slate-900 text-white'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            <span>MRI Review (A/B)</span>
-            <span className="text-[11px] font-semibold opacity-90">{mriCount}</span>
+            <span>Retest Review</span>
+            <span className="text-[11px] font-semibold opacity-90">{reviewCount}</span>
           </button>
         </div>
 
@@ -261,13 +253,13 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                 </th>
                 <th className="py-3.5 px-3 text-center font-normal">
                   <div className="flex items-center justify-center gap-1">
-                    <span>MRI-A</span>
+                    <span>GLT NG</span>
                     <span className="text-slate-400 text-[10px]">⇅</span>
                   </div>
                 </th>
                 <th className="py-3.5 px-3 text-center font-normal">
                   <div className="flex items-center justify-center gap-1">
-                    <span>MRI-B</span>
+                    <span>Performance NG</span>
                     <span className="text-slate-400 text-[10px]">⇅</span>
                   </div>
                 </th>
@@ -291,7 +283,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                 </th>
                 <th className="py-3.5 px-4 text-right font-normal">
                   <div className="flex items-center justify-end gap-1">
-                    <span>GLT Leadtime</span>
+                    <span>Lead Time / Aging</span>
                     <span className="text-slate-400 text-[10px]">⇅</span>
                   </div>
                 </th>
@@ -358,10 +350,10 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                           <span>Done</span>
                         </span>
                       )}
-                      {jo.status === 'MRI Review' && (
+                      {['MRI Review', 'Retest Review'].includes(jo.status) && (
                         <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200/60">
                           <span>!</span>
-                          <span>MRI Review</span>
+                          <span>Retest Review</span>
                         </span>
                       )}
                     </td>
@@ -393,7 +385,10 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
 
                     {/* GLT Leadtime */}
                     <td className="py-3.5 px-4 text-right text-slate-700 font-medium font-mono">
-                      {getGltLeadtime(jo.receiveDate, jo.gltFinishDate)}
+                      <div>{jo.status === 'Done'
+                        ? formatDuration(durationBetween(jo.receivedAt, jo.finalGoodAt))
+                        : <LiveElapsed since={jo.receivedAt} pending={jo.pendingTiming} />}</div>
+                      {jo.activeTest && <div className="text-xs text-slate-500">{jo.activeTest.testType} · <LiveElapsed since={jo.activeTest.startedAt} pending={jo.pendingTiming} /></div>}
                     </td>
 
                   </tr>

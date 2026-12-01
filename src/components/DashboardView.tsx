@@ -1,3 +1,5 @@
+import { useServerNow } from './ProcessTiming';
+import { durationBetween, formatDuration } from '../services/leadTime';
 import React, { useState } from 'react';
 import { 
   Zap, 
@@ -36,13 +38,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return jo.group === productFilter;
   });
 
-  const finishGltCount = filteredJobs.filter((j) => j.gltStatus === 'GOOD').length;
-  const finishPerfCount = filteredJobs.filter((j) => j.performanceStatus === 'GOOD').length;
+  const serverNow = useServerNow();
+  const period = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Makassar', year: 'numeric', ...(timeFilter === 'Month' ? { month: '2-digit' } : {}),
+  });
+  const currentPeriod = serverNow === undefined ? undefined : period.format(serverNow);
+  const inPeriod = (event?: number) => event !== undefined &&
+    (timeFilter === 'All' || (currentPeriod !== undefined && currentPeriod === period.format(event)));
+  const finishGltCount = filteredJobs.filter((job) => !job.pendingTiming && inPeriod(job.gltGoodAt?.toMillis())).length;
+  const finishPerfCount = filteredJobs.filter((job) => !job.pendingTiming && inPeriod(job.finalGoodAt?.toMillis())).length;
   const activeWipCount = filteredJobs.filter((j) => j.status !== 'Done').length;
   const urgentJobs = filteredJobs.filter((j) => j.priority === 'Urgent' && j.status !== 'Done');
 
   const gltQueue = filteredJobs.filter((j) => j.status === 'In GLT');
   const perfQueue = filteredJobs.filter((j) => j.status === 'In Performance');
+
+  const leadTimes = filteredJobs.filter((job) => job.status === 'Done' && !job.pendingTiming && inPeriod(job.finalGoodAt?.toMillis()))
+    .map((job) => durationBetween(job.receivedAt, job.finalGoodAt)).filter((duration) => duration !== undefined);
+  const ages = filteredJobs.filter((job) => job.status !== 'Done' && job.receivedAt && !job.pendingTiming)
+    .map((job) => serverNow === undefined ? undefined : Math.max(0, serverNow - job.receivedAt!.toMillis()))
+    .filter((age) => age !== undefined);
+  const average = (values: number[]) => formatDuration(values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : undefined);
 
   return (
     <div className="space-y-6">
@@ -163,7 +179,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-4 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {finishGltCount}
+              {!currentPeriod && timeFilter !== 'All' ? '—' : finishGltCount}
             </span>
             <span className="text-xs text-slate-500">units</span>
           </div>
@@ -184,7 +200,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-4 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {finishPerfCount}
+              {!currentPeriod && timeFilter !== 'All' ? '—' : finishPerfCount}
             </span>
             <span className="text-xs text-slate-500">passed</span>
           </div>
@@ -205,13 +221,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-4 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              —
+              {average(leadTimes)}
             </span>
-            <span className="text-xs text-slate-500">hari</span>
           </div>
           <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-            <span>Lead Time reporting pending</span>
+            <span>Receipt to final GOOD · completed orders with confirmed timestamps</span>
           </div>
         </div>
 
@@ -226,9 +241,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-4 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              —
+              {average(ages)}
             </span>
-            <span className="text-xs text-slate-500">hari avg</span>
           </div>
           <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
@@ -285,7 +299,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-right">
                   <div className="text-xs font-medium text-slate-700 flex items-center justify-end gap-1">
                     <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{calculateAging(job.receiveDate).text}</span>
+                    <span>{calculateAging(job.receivedAt, serverNow).text}</span>
                   </div>
                   <div className="text-[10px] text-slate-400">Waiting in queue</div>
                 </div>
@@ -350,7 +364,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-right">
                   <div className="text-xs font-medium text-slate-700 flex items-center justify-end gap-1">
                     <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{calculateAging(job.gltFinishDate).text}</span>
+                    <span>{calculateAging(job.gltGoodAt, serverNow).text}</span>
                   </div>
                   <div className="text-[10px] text-slate-400">GLT Finished</div>
                 </div>

@@ -101,10 +101,33 @@ export function createWorkflow(db: Firestore, uid: string) {
     await runTransaction(db, async (tx) => {
       await authorized(tx, canDispatch);
       const order = await currentOrder(tx, input.joId, input.workflowVersion, 'In Performance');
+      if (order.activeTest) throw new Error('Testing has already started.');
       const station = await stationFor(tx, input.stationCode, order.group, 'Performance');
       tx.update(orderRef(input.joId), {
         assignedStation: station.name, assignedStationCode: station.code,
         queueOrder: input.queueOrder, workflowVersion: input.workflowVersion + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  }
+
+  async function startTest(input: Omit<GateSubmission, 'notes'> & { testType: 'GLT' | 'Performance' }) {
+    await runTransaction(db, async (tx) => {
+      const staff = await authorized(tx, ['operator']);
+      const glt = input.testType === 'GLT';
+      const order = await currentOrder(tx, input.joId, input.workflowVersion, glt ? 'In GLT' : 'In Performance');
+      if (order.activeTest) throw new Error('Testing has already started.');
+      if (!staff.stationCodes.includes(input.stationCode)) throw new Error('You are not assigned to this workstation.');
+      const station = await stationFor(tx, input.stationCode, order.group, input.testType);
+      if (!glt && (order.gltStatus !== 'GOOD' || order.assignedStationCode !== station.code)) {
+        throw new Error('This job order must pass GLT and be assigned to your workstation.');
+      }
+      const count = glt ? 'gltAttempts' : 'performanceAttempts';
+      const first = glt ? 'firstGltStartedAt' : 'firstPerformanceStartedAt';
+      tx.update(orderRef(input.joId), {
+        activeTest: { testType: input.testType, startedAt: serverTimestamp(), operatorUid: uid, stationCode: station.code },
+        ...((order[count] ?? 0) === 0 ? { [first]: serverTimestamp() } : {}),
+        workflowVersion: input.workflowVersion + 1,
         updatedAt: serverTimestamp(),
       });
     });
@@ -128,6 +151,11 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (!glt && (order.gltStatus !== 'GOOD' || order.assignedStationCode !== input.stationCode)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }
+      const active = order.activeTest;
+      if (!active?.startedAt || active.testType !== testType || active.operatorUid !== uid ||
+          active.stationCode !== input.stationCode) {
+        throw new Error('Start this test at your workstation before submitting its checksheet.');
+      }
       if (template) {
         const saved = (await tx.get(doc(db, 'checksheetTemplates', template.id))).data();
         if (!saved || saved.version !== template.version || saved.group !== order.group) {
@@ -144,27 +172,19 @@ export function createWorkflow(db: Firestore, uid: string) {
         id: attempt.id, joId: input.joId, joNumber: order.joNumber, testType, attemptNumber,
         stationCode: station.code, stationName: station.name, operatorUid: uid, operator: staff.displayName,
         measurements, overallResult, failedParameters: failures, notes, createdAt: serverTimestamp(),
+        startedAt: active.startedAt, finishedAt: serverTimestamp(), retest: order.retest ?? null,
         templateId: template?.id ?? null, templateVersion: template?.version ?? null,
       });
 
-      if (failed) {
-        tx.set(doc(db, 'mriRecords', attempt.id), {
-          id: attempt.id, attemptId: attempt.id, joId: input.joId, joNumber: order.joNumber,
-          componentName: order.componentName, model: order.model, mriType: glt ? 'MRI-A' : 'MRI-B',
-          failedParameters: failures, findings: notes || 'Test checks did not pass.',
-          pic: staff.displayName, openedBy: uid, status: 'Open', createdAt: serverTimestamp(),
-        });
-      }
-
       const gateFields = glt
-        ? { gltStatus: overallResult, gltInspector: staff.displayName, ...(failed ? {} : { gltFinishDate: serverTimestamp() }) }
-        : { performanceStatus: overallResult, perfTester: staff.displayName,
+        ? { lastGltFinishedAt: serverTimestamp(), gltStatus: overallResult, gltInspector: staff.displayName, ...(failed ? {} : { gltFinishDate: serverTimestamp() }) }
+        : { lastPerformanceFinishedAt: serverTimestamp(), performanceStatus: overallResult, perfTester: staff.displayName,
             ...(failed ? {} : { perfFinishDate: serverTimestamp(), completedAt: serverTimestamp() }) };
       tx.update(orderRef(input.joId), {
         ...gateFields,
-        status: failed ? 'MRI Review' : glt ? 'In Performance' : 'Done',
+        status: failed ? 'Retest Review' : glt ? 'In Performance' : 'Done',
         [attemptCount]: attemptNumber, lastAttemptId: attempt.id,
-        openMriId: failed ? attempt.id : null, workflowVersion: input.workflowVersion + 1,
+        activeTest: null, retest: null, workflowVersion: input.workflowVersion + 1,
         updatedAt: serverTimestamp(),
       });
     });
@@ -201,26 +221,31 @@ export function createWorkflow(db: Firestore, uid: string) {
     });
   }
 
-  async function resolveMriRecord(input: { mriId: string; joId: string; correctiveAction: string }) {
+  async function authorizeRetest(input: { joId: string; workflowVersion: number; correctiveAction: string }) {
     const correctiveAction = input.correctiveAction.trim();
     if (!correctiveAction) throw new Error('A corrective action is required.');
     await runTransaction(db, async (tx) => {
       const staff = await authorized(tx, canDispatch);
-      const mriRef = doc(db, 'mriRecords', input.mriId);
-      const mri = (await tx.get(mriRef)).data();
-      const order = (await tx.get(orderRef(input.joId))).data();
-      if (!mri || !order || mri.joId !== input.joId || !['Open', 'In Progress'].includes(mri.status) ||
-          order.status !== 'MRI Review' || order.openMriId !== mriRef.id || order.lastAttemptId !== mriRef.id) {
-        throw new Error('This MRI is no longer linked to an open retest.');
+      const ref = orderRef(input.joId);
+      const order = (await tx.get(ref)).data();
+      if (!order || !['Retest Review', 'MRI Review'].includes(order.status) || !order.lastAttemptId ||
+          (order.workflowVersion ?? 0) !== input.workflowVersion ||
+          (order.status === 'MRI Review' && order.openMriId !== order.lastAttemptId)) throw new Error('This order is no longer awaiting retest authorization.');
+      const previous = (await tx.get(doc(db, 'testingAttempts', order.lastAttemptId))).data();
+      if (!previous || previous.joId !== input.joId || previous.overallResult !== 'NG') {
+        throw new Error('The failed attempt could not be verified.');
       }
-      const glt = mri.mriType === 'MRI-A';
-      tx.update(mriRef, {
-        status: 'Resolved', correctiveAction, approvedBy: staff.displayName, approvedByUid: uid,
-        resolvedAt: serverTimestamp(),
-      });
-      tx.update(orderRef(input.joId), {
-        ...(glt ? { status: 'In GLT', gltStatus: 'Pending' } : { status: 'In Performance', performanceStatus: 'Waiting' }),
-        openMriId: null, workflowVersion: (order.workflowVersion ?? 0) + 1, updatedAt: serverTimestamp(),
+      tx.update(ref, {
+        ...(previous.testType === 'GLT'
+          ? { status: 'In GLT', gltStatus: 'Pending' }
+          : { status: 'In Performance', performanceStatus: 'Waiting' }),
+        openMriId: null,
+        retest: {
+          previousAttemptId: order.lastAttemptId, previousFinishedAt: previous.finishedAt ?? null,
+          authorizedAt: serverTimestamp(), authorizedByUid: uid, authorizedBy: staff.displayName,
+          correctiveAction,
+        },
+        workflowVersion: input.workflowVersion + 1, updatedAt: serverTimestamp(),
       });
     });
   }
@@ -252,5 +277,5 @@ export function createWorkflow(db: Firestore, uid: string) {
     return templateCount + workstationCount;
   }
 
-  return { createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, resolveMriRecord, initializeMasterData };
+  return { createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
 }
