@@ -1,5 +1,5 @@
 import { useServerNow } from './ProcessTiming';
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
   Tv, 
   Flame, 
@@ -53,25 +53,9 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
   const [selectedRoom, setSelectedRoom] = useState<Workstation | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(true);
-  const [liveClock, setLiveClock] = useState('');
-
-  // Live Balikpapan Plant Clock (WITA - UTC+8)
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      // Format in WITA Balikpapan time
-      setLiveClock(now.toLocaleTimeString('en-GB', { 
-        timeZone: 'Asia/Makassar',
-        hour12: false,
-        hour: '2-digit', 
-        minute: '2-digit', 
-        second: '2-digit' 
-      }));
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const liveClock = serverNow === undefined ? 'Waiting for server clock' : new Date(serverNow).toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Makassar', hour12: false,
+  });
 
   // Fullscreen toggle handler
   const toggleFullscreen = () => {
@@ -99,30 +83,14 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
     w.category === 'Power Train & Bench Stations' && w.code !== 'TB-CYL'
   );
 
-  // Helper to find currently mounted job and queued jobs for any station
   const getRoomData = (station: Workstation) => {
-    let activeJob: JobOrder | undefined;
-    let queuedJobs: JobOrder[] = [];
-
-    if (station.category === 'GLT Inspection Gates') {
-      const compGroup = station.code === 'GLT-PT' ? 'Power Train' : 'Engine';
-      const gltJobs = jobOrders.filter((j) => j.status === 'In GLT' && j.group === compGroup);
-      activeJob = gltJobs.find((j) => j.priority === 'Urgent') || gltJobs[0];
-      queuedJobs = gltJobs.filter((job) => job.id !== activeJob?.id);
-    } else {
-      // Performance Testing Rooms
-      const perfJobs = jobOrders.filter((j) => 
-        j.status === 'In Performance' && 
-        j.assignedStationCode === station.code
-      );
-      activeJob = perfJobs.find((j) => j.priority === 'Urgent') || perfJobs[0];
-      queuedJobs = perfJobs.filter((job) => job.id !== activeJob?.id);
-    }
-
-    const isOccupied = !!activeJob;
-    const capacityPct = isOccupied ? Math.min(95, 60 + queuedJobs.length * 15) : 10;
-
-    return { activeJob, queuedJobs, isOccupied, capacityPct };
+    const running = jobOrders.filter((job) => !job.pendingTiming && job.activeTest?.startedAt &&
+      job.activeTest.stationCode === station.code);
+    const queuedJobs = jobOrders.filter((job) => !job.pendingTiming && !job.activeTest &&
+      (station.category === 'GLT Inspection Gates'
+        ? job.status === 'In GLT' && station.compatibleGroups.includes(job.group)
+        : job.status === 'In Performance' && job.assignedStationCode === station.code));
+    return { activeJob: running[0], running, queuedJobs, isOccupied: running.length > 0 };
   };
 
   // Global plant KPI calculations
@@ -139,11 +107,10 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
   const totalInGlt = jobOrders.filter((j) => j.status === 'In GLT').length;
   const totalInPerf = jobOrders.filter((j) => j.status === 'In Performance').length;
   const urgentCount = jobOrders.filter((j) => j.priority === 'Urgent' && j.status !== 'Done').length;
-  const overallUtilization = Math.round((activeTestingCount / Math.max(1, totalTestingRooms)) * 100);
 
   // Render a Netflix Room Card
   const renderRoomCard = (station: Workstation, laneType: 'GLT' | 'ENGINE' | 'POWERTRAIN') => {
-    const { activeJob, queuedJobs, isOccupied, capacityPct } = getRoomData(station);
+    const { activeJob, queuedJobs, isOccupied } = getRoomData(station);
     const aging = activeJob ? calculateAging(station.category === 'GLT Inspection Gates' ? activeJob.receivedAt : activeJob.gltGoodAt, serverNow) : null;
 
     // Filter by search query
@@ -164,14 +131,14 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
 
     let borderGlow = 'border-slate-800/80 hover:border-slate-700';
     let pulseBg = 'bg-slate-700';
-    let statusText = 'IDLE / READY';
+    let statusText = station.status === 'Maintenance' ? 'MAINTENANCE' : 'NO OBSERVED RUN';
     let statusTextColor = 'text-slate-400';
 
     if (isOccupied) {
-      if (activeJob?.priority === 'Urgent' || aging?.isOverdue) {
+      if (activeJob?.priority === 'Urgent') {
         borderGlow = 'border-red-500/60 shadow-[0_0_20px_rgba(239,68,68,0.25)] hover:border-red-400';
         pulseBg = 'bg-red-500';
-        statusText = 'OVERDUE SLA ALERT';
+        statusText = 'URGENT RUN';
         statusTextColor = 'text-red-400';
       } else {
         borderGlow = isGltLane 
@@ -180,7 +147,7 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
             ? 'border-emerald-500/50 shadow-[0_0_20px_rgba(16,185,129,0.2)] hover:border-emerald-400'
             : 'border-amber-500/50 shadow-[0_0_20px_rgba(245,158,11,0.2)] hover:border-amber-400';
         pulseBg = isGltLane ? 'bg-sky-400' : isEngineLane ? 'bg-emerald-400' : 'bg-amber-400';
-        statusText = isGltLane ? 'GLT QUEUE' : 'ASSIGNED FOR PERFORMANCE';
+        statusText = isGltLane ? 'GLT IN PROGRESS' : 'TEST IN PROGRESS';
         statusTextColor = isGltLane ? 'text-sky-300' : isEngineLane ? 'text-emerald-300' : 'text-amber-300';
       }
     }
@@ -213,9 +180,6 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
               <span className={`text-[11px] font-bold tracking-wider font-mono uppercase ${statusTextColor}`}>
                 {statusText}
               </span>
-              <div className="text-[10px] text-slate-500 font-mono">
-                Cap: {capacityPct}%
-              </div>
             </div>
           </div>
 
@@ -251,31 +215,6 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
                   </div>
                 </div>
 
-                {/* Simulated Telemetry HUD Bar */}
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
-                    <span className="flex items-center gap-1">
-                      <Activity className="w-3 h-3 text-emerald-400" />
-                      <span>{isGltLane ? 'Leak Proof Pressure' : 'Dyno Load & Output'}</span>
-                    </span>
-                    <span className="text-white font-bold">
-                      {isGltLane ? '0.40 MPa (HOLD)' : station.code === 'TB-CYL' ? '38.5 MPa (CYL)' : station.code === 'TB3' ? '34.2 MPa (PPM)' : '1,850 RPM (LOAD)'}
-                    </span>
-                  </div>
-                  <div className="w-full h-2 bg-slate-900 rounded-full overflow-hidden p-0.5 border border-slate-800">
-                    <div 
-                      className={`h-full rounded-full transition-all duration-700 ${
-                        aging?.isOverdue 
-                          ? 'bg-gradient-to-r from-red-600 to-amber-500' 
-                          : isGltLane 
-                            ? 'bg-gradient-to-r from-sky-500 to-blue-400' 
-                            : 'bg-gradient-to-r from-emerald-500 to-cyan-400'
-                      }`}
-                      style={{ width: `${capacityPct}%` }}
-                    />
-                  </div>
-                </div>
-
                 {/* Aging & Timing Pill */}
                 <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800/80">
                   <span className="text-slate-400 flex items-center gap-1">
@@ -293,10 +232,10 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
                   <Radio className="w-5 h-5 text-slate-500" />
                 </div>
                 <div className="text-xs font-semibold text-slate-300">
-                  Chamber Standby & Available
+                  No recorded active run
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1 max-w-[200px]">
-                  Siap menerima alokasi unit berikutnya dari GLT / Dispatch
+                  Check the queue for waiting job orders.
                 </div>
               </div>
             )}
@@ -307,7 +246,7 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
         <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-xs text-slate-400">
             <span className="font-mono text-white font-bold">{queuedJobs.length}</span>
-            <span>units staged in queue</span>
+            <span>{isGltLane ? 'in shared GLT queue' : 'assigned and waiting'}</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -387,7 +326,7 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
                   Plant Time (WITA)
                 </div>
                 <div className="text-base font-mono font-extrabold text-white">
-                  {liveClock || '08:00:00'}
+                  {liveClock}
                 </div>
               </div>
             </div>
@@ -397,10 +336,10 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
               <Gauge className="w-5 h-5 text-emerald-400" />
               <div>
                 <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-                  Plant Utilization
+                  Stations with a recorded run
                 </div>
                 <div className="text-base font-mono font-extrabold text-emerald-400 flex items-center gap-1">
-                  <span>{overallUtilization}%</span>
+
                   <span className="text-xs text-slate-500 font-normal">({activeTestingCount}/{totalTestingRooms} Rooms)</span>
                 </div>
               </div>
@@ -613,13 +552,13 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
             {/* Active Staged Units in this room */}
             <div>
               <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3">
-                Job Orders Assigned to this Chamber ({getRoomData(selectedRoom).queuedJobs.length + (getRoomData(selectedRoom).activeJob ? 1 : 0)})
+                Job Orders Assigned to this Chamber ({getRoomData(selectedRoom).queuedJobs.length + getRoomData(selectedRoom).running.length})
               </h4>
 
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                 {(() => {
-                  const { activeJob, queuedJobs } = getRoomData(selectedRoom);
-                  const allJobs = activeJob ? [activeJob, ...queuedJobs] : [];
+                  const { running, queuedJobs } = getRoomData(selectedRoom);
+                  const allJobs = [...running, ...queuedJobs];
 
                   if (allJobs.length === 0) {
                     return (

@@ -97,7 +97,7 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
           {/* Info bar */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex items-center gap-2 text-xs text-slate-700">
             <Clock className="w-4 h-4 text-slate-500" />
-            <span>Local planning only · Standard: <strong>Senin–Jumat (07:30 – 16:30)</strong> • Istirahat 60m</span>
+            <span>Local planning only. No operating schedule is configured for reporting.</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -169,7 +169,7 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
                   <div className="py-16 text-center text-slate-400 space-y-2">
                     <Calendar className="w-10 h-10 text-slate-300 mx-auto" />
                     <p className="text-xs font-medium text-slate-500">
-                      No schedule overrides defined. Standard working hours apply.
+                      No schedule overrides entered.
                     </p>
                   </div>
                 ) : (

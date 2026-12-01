@@ -1,0 +1,71 @@
+import {
+  collection, documentId, getDocsFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
+  type Firestore, type QueryDocumentSnapshot,
+} from 'firebase/firestore';
+import { readJob } from './db';
+import { operationalId, type Range } from './kpi';
+import { operationalSlices } from './operationalQueries';
+import type { JobOrder, TestingAttempt } from '../types';
+
+export const kpiPageSize = 50;
+type Data = { received: JobOrder[]; completed: JobOrder[]; attempts: TestingAttempt[] };
+export type KpiFeed = {
+  loading: boolean; cached: boolean; pending: boolean; truncated: (keyof Data)[]; freshness?: number; error?: string; data: Data;
+};
+export const emptyKpiFeed: KpiFeed = { loading: true, cached: false, pending: false, truncated: [],
+  data: { received: [], completed: [], attempts: [] } };
+
+export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: KpiFeed) => void) {
+  const jobs = collection(db, 'jobOrders');
+  const attempts = collection(db, 'testingAttempts');
+  const keys = ['received', 'completed', 'attempts'] as const;
+  const snapshots = new Map<string, { docs: QueryDocumentSnapshot[]; cached: boolean; pending: boolean; freshness?: number }>();
+  let error: string | undefined;
+  function emit() {
+    const values = [...snapshots.values()];
+    const docs = (key: typeof keys[number]) => [0, 1].flatMap((part) => snapshots.get(key + part)?.docs ?? []);
+    // Keep confirmed committed documents even when another row in the same result has a pending write.
+    const confirmed = (key: typeof keys[number]) => docs(key).filter((row) => !row.metadata.hasPendingWrites);
+    const byJob = (row: QueryDocumentSnapshot) => readJob(row.id, row.data());
+    const freshness = values.map((value) => value.freshness).filter((value): value is number => value !== undefined);
+    next({
+      loading: snapshots.size < 6 && !error, cached: values.some((value) => value.cached),
+      pending: values.some((value) => value.pending), error,
+      freshness: freshness.length === 6 ? Math.min(...freshness) : undefined,
+      truncated: keys.filter((key) => [0, 1].some((i) => snapshots.get(key + i)?.docs.length === kpiPageSize)),
+      data: { received: confirmed('received').map(byJob), completed: confirmed('completed').map(byJob),
+        attempts: confirmed('attempts').map((row) => ({ ...row.data(), id: row.id } as TestingAttempt)) },
+    });
+  }
+  const subscriptions = keys.flatMap((key) => {
+    const field = key === 'received' ? 'receiveDate' : key === 'completed' ? 'completedAt' : 'finishedAt';
+    const source = key === 'attempts' ? attempts : jobs;
+    return operationalSlices(source, key === 'attempts' ? 'joId' : documentId(), [
+      where(field, '>=', Timestamp.fromMillis(range.fromMs)), where(field, '<', Timestamp.fromMillis(range.toMs)),
+      orderBy(field, 'desc'), ...(key === 'attempts' ? [orderBy('joId', 'desc')] : []),
+      orderBy(documentId(), 'desc'), limit(kpiPageSize),
+    ]).map((request, i) => onSnapshot(request, { includeMetadataChanges: true }, (snapshot) => {
+      const slot = key + i;
+      const cached = snapshot.metadata.fromCache;
+      const pending = snapshot.metadata.hasPendingWrites;
+      snapshots.set(slot, { docs: snapshot.docs, cached, pending,
+        freshness: !cached && !pending ? Date.now() : snapshots.get(slot)?.freshness });
+      emit();
+    }, (cause) => {
+      error = cause.code === 'permission-denied' ? 'Reporting access was denied by Firestore.' : cause.message;
+      emit();
+    }));
+  });
+  return () => subscriptions.forEach((stop) => stop());
+}
+
+export async function loadAttemptOrders(db: Firestore, ids: string[]) {
+  const requested = [...new Set(ids)].filter(operationalId);
+  const jobs: JobOrder[] = [];
+  for (let index = 0; index < requested.length; index += 30) {
+    const chunk = requested.slice(index, index + 30);
+    const result = await getDocsFromServer(query(collection(db, 'jobOrders'), where(documentId(), 'in', chunk)));
+    jobs.push(...result.docs.map((row) => readJob(row.id, row.data())));
+  }
+  return jobs;
+}

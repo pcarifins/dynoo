@@ -247,9 +247,10 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
         {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}
 
         {view === 'uat' && canRunUat && <UatAssistant stations={workstations} templates={templates} />}
-        {view === 'dashboard' && <DashboardView jobOrders={jobOrders} workstations={workstations}
+        {view === 'dashboard' && <DashboardView activeOrders={rows('activeOrders')} workstations={workstations}
+          activeReady={!!feeds.activeOrders && 'rows' in feeds.activeOrders} synced={synced && online}
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
-          onOpenNewJo={openReceiving} onNavigateToCapacity={() => selectView('capacity')} />}
+          onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} />}
         {view === 'capacity' && <NetflixCapacityView jobOrders={jobOrders} workstations={workstations} templates={templates}
           onOpenNewJo={openReceiving} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} onBackToStandard={() => selectView('dashboard')} />}
