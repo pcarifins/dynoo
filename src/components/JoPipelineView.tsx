@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { Search, ArrowUpDown, ChevronUp, ChevronDown } from 'lucide-react';
 import { JobOrder } from '../types';
-import { formatFirestoreTimestamp, calculateAging } from '../services/db';
+import { formatFirestoreTimestamp, calculateAging, findJobOrder } from '../services/db';
 
 interface JoPipelineViewProps {
   jobOrders: JobOrder[];
-  onOpenNewJo: () => void;
-  onSelectJoForCertificate: (jo: JobOrder) => void;
+  onOpenNewJo?: () => void;
+  onSelectHistory: (jo: JobOrder) => void;
   onExecuteGlt: (jo: JobOrder) => void;
   onExecutePerf: (jo: JobOrder) => void;
 }
@@ -25,13 +25,30 @@ function getGltLeadtime(receiveDate?: string | null, gltFinishDate?: string | nu
 export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   jobOrders,
   onOpenNewJo,
-  onSelectJoForCertificate,
+  onSelectHistory,
   onExecuteGlt,
   onExecutePerf,
 }) => {
   const [productFilter, setProductFilter] = useState<'All' | 'Engine' | 'Power Train'>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'In GLT' | 'In Performance' | 'Done' | 'Overdue' | 'MRI Review'>('All');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [lookupError, setLookupError] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+
+  async function lookup() {
+    setLookupError('');
+    setLookingUp(true);
+    try {
+      const order = await findJobOrder(searchQuery);
+      if (order) onSelectHistory(order);
+      else setLookupError('No order has that exact number.');
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLookingUp(false);
+    }
+  }
 
   // Counters
   const allCount = jobOrders.length;
@@ -203,6 +220,15 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
 
       </div>
 
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        {onOpenNewJo && <button type="button" onClick={onOpenNewJo}
+          className="rounded-md bg-slate-900 px-3 py-2 font-semibold text-white">Receive New JO</button>}
+        <button type="button" className="underline disabled:opacity-50" disabled={!searchQuery.trim() || lookingUp} onClick={lookup}>
+          {lookingUp ? 'Looking up…' : 'Look up exact JO number in Firestore'}
+        </button>
+        {lookupError && <p role="alert" className="mt-1 text-red-700">{lookupError}</p>}
+      </div>
+
       {/* Pipeline Table (Matches Screenshot 24 and 30 exactly) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
@@ -281,9 +307,9 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                   <tr 
                     key={jo.id} 
                     onClick={() => {
-                      if (jo.status === 'Done') onSelectJoForCertificate(jo);
-                      else if (jo.status === 'In GLT') onExecuteGlt(jo);
-                      else onExecutePerf(jo);
+                      if (jo.status === 'In GLT') onExecuteGlt(jo);
+                      else if (jo.status === 'In Performance') onExecutePerf(jo);
+                      else onSelectHistory(jo);
                     }}
                     className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                   >
@@ -291,7 +317,10 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                     {/* Job Order (with optional orange dot like Screenshot 24) */}
                     <td className="py-3.5 px-4 font-bold text-slate-900 font-mono">
                       <div className="flex items-center gap-1.5">
-                        <span>{jo.joNumber}</span>
+                        <button type="button" className="underline underline-offset-2"
+                          onClick={(event) => { event.stopPropagation(); onSelectHistory(jo); }}>
+                          {jo.joNumber}
+                        </button>
                         {hasUrgentDot && (
                           <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
                         )}

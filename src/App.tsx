@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { Navbar } from './components/Navbar';
 import { StationHubModal } from './components/StationHubModal';
 import { DashboardView } from './components/DashboardView';
@@ -9,261 +11,259 @@ import { SupervisorDispatchView } from './components/SupervisorDispatchView';
 import { MriDefectView } from './components/MriDefectView';
 import { QaMasterView } from './components/QaMasterView';
 import { NetflixCapacityView } from './components/NetflixCapacityView';
-import { CertificateModal } from './components/CertificateModal';
 import { NewJoModal } from './components/NewJoModal';
-import { 
-  JobOrder, 
-  Workstation, 
-  ChecksheetTemplate, 
-  TestingAttempt, 
-  MriRecord 
-} from './types';
-import { INITIAL_WORKSTATIONS, INITIAL_CHECKSHETS } from './data/initialTemplates';
-import { 
-  subscribeJobOrders, 
-  subscribeWorkstations, 
-  subscribeChecksheets, 
-  subscribeTestingAttempts, 
-  subscribeMriRecords, 
-  seedInitialDatabaseIfEmpty 
+import { AccessPage, StaffSignIn } from './components/StaffSignIn';
+import { OrderHistory } from './components/OrderHistory';
+import type { JobOrder, StaffProfile, Workstation } from './types';
+import { INITIAL_WORKSTATIONS } from './data/initialTemplates';
+import {
+  getPendingWrites, initializeMasterData, recentHistoryLimit, subscribePendingWrites, subscribeWorkspace,
+  type Feed, type FeedData, type FeedEvent,
 } from './services/db';
-import { testConnection } from './services/firebase';
+import { getFirebase } from './services/firebase';
+import { readStaffProfile } from './services/workflow';
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export default function App() {
-  const [jobOrders, setJobOrders] = useState<JobOrder[]>([]);
-  const [workstations, setWorkstations] = useState<Workstation[]>(INITIAL_WORKSTATIONS);
-  const [templates, setTemplates] = useState<ChecksheetTemplate[]>(INITIAL_CHECKSHETS);
-  const [attempts, setAttempts] = useState<TestingAttempt[]>([]);
-  const [mriRecords, setMriRecords] = useState<MriRecord[]>([]);
+  try {
+    return <StaffSession firebase={getFirebase()} />;
+  } catch (error) {
+    return <AccessPage><p role="alert" className="text-sm text-red-700">{errorMessage(error)}</p></AccessPage>;
+  }
+}
 
-  const [currentStation, setCurrentStation] = useState<Workstation>(INITIAL_WORKSTATIONS[2]); // Dyno 1 default
-  const [currentView, setCurrentView] = useState<string>('dashboard');
+function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof getFirebase> }) {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [access, setAccess] = useState<{ uid: string; profile: StaffProfile } | null>(null);
+  const [accessError, setAccessError] = useState('');
+  const [sessionError, setSessionError] = useState('');
+  const [accessRetry, setAccessRetry] = useState(0);
+  const [waitingForServer, setWaitingForServer] = useState(false);
 
-  // Modals state
-  const [isStationHubOpen, setIsStationHubOpen] = useState(false);
-  const [isNewJoModalOpen, setIsNewJoModalOpen] = useState(false);
-  const [selectedJoForCert, setSelectedJoForCert] = useState<JobOrder | null>(null);
-  const [selectedJoForGlt, setSelectedJoForGlt] = useState<JobOrder | null>(null);
-  const [selectedJoForPerf, setSelectedJoForPerf] = useState<JobOrder | null>(null);
+  useEffect(() => onAuthStateChanged(auth, (next) => {
+    setAccess(null);
+    setAccessError('');
+    setWaitingForServer(false);
+    setSessionError('');
+    setUser(next);
+  }, (error) => {
+    setAccess(null);
+    setSessionError(errorMessage(error));
+    setUser(null);
+  }), [auth]);
 
-  const [isInitializing, setIsInitializing] = useState(true);
-  const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting');
-
-  // Initial startup & subscriptions
   useEffect(() => {
-    let unsubJobs: (() => void) | undefined;
-    let unsubStations: (() => void) | undefined;
-    let unsubTemplates: (() => void) | undefined;
-    let unsubAttempts: (() => void) | undefined;
-    let unsubMri: (() => void) | undefined;
+    if (!user) return;
+    return onSnapshot(doc(db, 'staff', user.uid), { includeMetadataChanges: true }, (snapshot) => {
+      setWaitingForServer(snapshot.metadata.fromCache);
+      if (snapshot.metadata.fromCache) return;
+      const profile = readStaffProfile(snapshot.data());
+      setAccess(profile ? { uid: user.uid, profile } : null);
+      setAccessError(profile ? '' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
+    }, (error) => {
+      setAccess(null);
+      setAccessError(`Could not verify staff access. ${errorMessage(error)}`);
+    });
+  }, [db, user, accessRetry]);
 
-    async function init() {
-      try {
-        const ok = await testConnection();
-        setConnectionStatus(ok ? 'connected' : 'offline');
-
-        // Seed initial templates and workstations if empty
-        await seedInitialDatabaseIfEmpty();
-
-        // Subscribe to Firestore collections
-        unsubJobs = subscribeJobOrders((jobs) => {
-          setJobOrders(jobs);
-          setIsInitializing(false);
-        });
-
-        unsubStations = subscribeWorkstations((stations) => {
-          if (stations && stations.length > 0) {
-            setWorkstations(stations);
-          }
-        });
-
-        unsubTemplates = subscribeChecksheets((tmpls) => {
-          if (tmpls && tmpls.length > 0) {
-            setTemplates(tmpls);
-          }
-        });
-
-        unsubAttempts = subscribeTestingAttempts((attList) => {
-          setAttempts(attList);
-        });
-
-        unsubMri = subscribeMriRecords((mriList) => {
-          setMriRecords(mriList);
-        });
-      } catch (err) {
-        console.error('Initialization error:', err);
-        setIsInitializing(false);
-      }
+  async function endSession() {
+    setSessionError('');
+    try {
+      await signOut(auth);
+    } catch (error) {
+      setSessionError(`Could not sign out. ${errorMessage(error)}`);
     }
+  }
 
-    init();
+  if (user === undefined) return <AccessPage><p role="status">Checking your session…</p></AccessPage>;
+  if (!user) return <StaffSignIn auth={auth} sessionError={sessionError} />;
+  if (!access || access.uid !== user.uid) {
+    return (
+      <AccessPage>
+        <p role={accessError ? 'alert' : 'status'}>{accessError || (waitingForServer ? 'Waiting for Firestore to confirm staff access…' : 'Verifying staff access with Firestore…')}</p>
+        <div className="flex gap-4 text-sm font-semibold">
+          <button onClick={endSession}>Sign out</button>
+          {accessError && <button onClick={() => { setAccessError(''); setAccessRetry((value) => value + 1); }}>Retry access check</button>}
+        </div>
+        {sessionError && <p role="alert" className="text-sm text-red-700">{sessionError}</p>}
+      </AccessPage>
+    );
+  }
+  return <Workspace key={`${access.uid}:${access.profile.role}`} profile={access.profile} onSignOut={endSession} sessionError={sessionError} />;
+}
 
+const feedNames: Record<Feed, string> = {
+  activeOrders: 'Active job orders', completedOrders: 'Completed job orders', workstations: 'Workstations',
+  templates: 'Checksheets', openMri: 'Open MRI', resolvedMri: 'Resolved MRI',
+};
+
+function Workspace({ profile, onSignOut, sessionError }: {
+  profile: StaffProfile;
+  onSignOut: () => void;
+  sessionError: string;
+}) {
+  const [feeds, setFeeds] = useState<Partial<Record<Feed, FeedEvent>>>({});
+  const [retry, setRetry] = useState(0);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [stationCode, setStationCode] = useState('');
+  const [view, setView] = useState('dashboard');
+  const [stationHub, setStationHub] = useState(false);
+  const [newJo, setNewJo] = useState(false);
+  const [gltOrder, setGltOrder] = useState<JobOrder | null>(null);
+  const [perfOrder, setPerfOrder] = useState<JobOrder | null>(null);
+  const [historyOrder, setHistoryOrder] = useState<JobOrder | null>(null);
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState('');
+  const pendingWrites = useSyncExternalStore(subscribePendingWrites, getPendingWrites);
+
+  useEffect(() => subscribeWorkspace((event) => {
+    setFeeds((previous) => ({ ...previous, [event.feed]: event }));
+  }), [retry]);
+
+  useEffect(() => {
+    function updateOnline() { setOnline(navigator.onLine); }
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
     return () => {
-      if (unsubJobs) unsubJobs();
-      if (unsubStations) unsubStations();
-      if (unsubTemplates) unsubTemplates();
-      if (unsubAttempts) unsubAttempts();
-      if (unsubMri) unsubMri();
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
     };
   }, []);
 
-  const handleSelectStation = (station: Workstation) => {
-    setCurrentStation(station);
-    // Ergonomic station routing:
-    if (station.category === 'GLT Inspection Gates') {
-      setCurrentView('glt');
-    } else if (station.category === 'Engine Dynamometer Bays' || station.category === 'Power Train & Bench Stations') {
-      setCurrentView('performance');
-    } else if (station.code === 'SPV') {
-      setCurrentView('supervisor');
-    } else if (station.code === 'QM') {
-      setCurrentView('qamaster');
-    }
-  };
+  function rows<K extends Feed>(name: K): FeedData[K] {
+    const event = feeds[name];
+    return event && 'rows' in event ? event.rows as FeedData[K] : [];
+  }
 
-  const urgentCount = jobOrders.filter((j) => j.priority === 'Urgent' && j.status !== 'Done').length;
+  const jobsById = new Map<string, JobOrder>();
+  for (const job of [...rows('completedOrders'), ...rows('activeOrders')]) jobsById.set(job.id, job);
+  const jobOrders = [...jobsById.values()].sort((a, b) => (Date.parse(b.receiveDate) || 0) - (Date.parse(a.receiveDate) || 0));
+  const workstations = rows('workstations');
+  const templates = rows('templates');
+  const mriById = new Map([...rows('resolvedMri'), ...rows('openMri')].map((record) => [record.id, record]));
+  const mriRecords = [...mriById.values()].sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+
+  const canOperate = profile.role === 'operator';
+  const canDispatch = profile.role === 'supervisor' || profile.role === 'admin';
+  const canManageTemplates = profile.role === 'qaMaster' || profile.role === 'admin';
+  const availableStations = workstations.filter((station) => !canOperate || profile.stationCodes.includes(station.code));
+  const currentStation = availableStations.find((station) => station.code === stationCode)
+    ?? availableStations.find((station) => station.code === (profile.role === 'qaMaster' ? 'QM' : 'SPV'))
+    ?? availableStations[0]
+    ?? INITIAL_WORKSTATIONS[profile.role === 'qaMaster' ? 1 : 0];
+
+  const feedValues = Object.values(feeds);
+  const failed = feedValues.filter((event) => 'error' in event);
+  const pending = pendingWrites > 0 || feedValues.some((event) => 'pending' in event && event.pending);
+  const synced = feedValues.length === Object.keys(feedNames).length &&
+    feedValues.every((event) => 'fromCache' in event && !event.fromCache && !event.pending);
+  const cached = feedValues.some((event) => 'fromCache' in event && event.fromCache);
+  const connection = !online ? 'Offline' : failed.length ? 'Firestore error' :
+    synced ? (pending ? 'Connected' : 'Connected · synced') : cached ? 'Cached data · waiting for Firestore' : 'Connecting to Firestore…';
+
+  function selectView(next: string) {
+    if (next === 'supervisor' && !canDispatch) return;
+    if (next === 'qamaster' && !canManageTemplates) return;
+    setView(next);
+  }
+
+  function openReceiving() {
+    setActionError('');
+    if (canOperate || canDispatch) setNewJo(true);
+    else setActionError('Your staff role cannot register job orders.');
+  }
+
+  function selectStation(station: Workstation) {
+    setStationCode(station.code);
+    setGltOrder(null);
+    setPerfOrder(null);
+    if (station.category === 'GLT Inspection Gates') selectView('glt');
+    else if (station.category !== 'Command & Governance') selectView('performance');
+    else if (station.code === 'SPV') selectView('supervisor');
+    else if (station.code === 'QM') selectView('qamaster');
+  }
+
+  function openGate(job: JobOrder, kind: 'glt' | 'performance') {
+    setActionError('');
+    const station = availableStations.find((entry) => entry.status !== 'Maintenance' &&
+      (kind === 'glt'
+        ? entry.category === 'GLT Inspection Gates' && entry.compatibleGroups.includes(job.group)
+        : entry.code === job.assignedStationCode));
+    if (!canOperate || !station) {
+      setActionError('Use an authorized testing station. Performance job orders also require a supervisor assignment.');
+      return;
+    }
+    setStationCode(station.code);
+    if (kind === 'glt') setGltOrder(job);
+    else setPerfOrder(job);
+    selectView(kind);
+  }
+
+  async function initialize() {
+    setActionError('');
+    setActionMessage('');
+    try {
+      const created = await initializeMasterData();
+      setActionMessage(created ? `Created ${created} master-data records.` : 'The bundled master data is already initialized.');
+    } catch (error) {
+      setActionError(errorMessage(error));
+    }
+  }
+
+  const urgentCount = jobOrders.filter((job) => job.priority === 'Urgent' && job.status !== 'Done').length;
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans text-slate-900">
-      
-      {/* Top Navbar */}
-      <Navbar
-        currentStation={currentStation}
-        currentView={currentView}
-        onSelectView={setCurrentView}
-        onOpenStationHub={() => setIsStationHubOpen(true)}
-        urgentCount={urgentCount}
-      />
+      <Navbar currentStation={currentStation} currentView={view} onSelectView={selectView}
+        onOpenStationHub={() => setStationHub(true)} urgentCount={urgentCount} staffRole={profile.role} />
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div role="status" className="font-semibold">
+            {connection}{pending && ' · Writes pending'}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{profile.displayName} · {profile.role === 'qaMaster' ? 'QA Master' : profile.role}</span>
+            {canManageTemplates && <button type="button" disabled={pending || !synced || !online} onClick={initialize}
+              className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-50">
+              Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}
+            </button>}
+            <button type="button" onClick={onSignOut} className="rounded-md border border-slate-300 px-2 py-1">Sign out</button>
+          </div>
+        </div>
+        {failed.map((event) => 'error' in event && <p key={event.feed} role="alert" className="text-sm text-red-700">{feedNames[event.feed]}. {event.error}</p>)}
+        {failed.length > 0 && <button type="button" onClick={() => { setFeeds({}); setRetry((count) => count + 1); }} className="text-sm underline">Retry Firestore listeners</button>}
+        {(actionError || sessionError) && <p role="alert" className="text-sm text-red-700">{actionError || sessionError}</p>}
+        {actionMessage && <p role="status" className="text-sm text-emerald-700">{actionMessage}</p>}
+        {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-
-        {currentView === 'dashboard' && (
-          <DashboardView
-            jobOrders={jobOrders}
-            workstations={workstations}
-            onNavigateToGlt={() => setCurrentView('glt')}
-            onNavigateToPerf={() => setCurrentView('performance')}
-            onOpenNewJo={() => setIsNewJoModalOpen(true)}
-            onNavigateToCapacity={() => setCurrentView('capacity')}
-          />
-        )}
-
-        {currentView === 'capacity' && (
-          <NetflixCapacityView
-            jobOrders={jobOrders}
-            workstations={workstations}
-            templates={templates}
-            onOpenNewJo={() => setIsNewJoModalOpen(true)}
-            onExecuteGlt={(jo) => {
-              setSelectedJoForGlt(jo);
-              setCurrentView('glt');
-            }}
-            onExecutePerf={(jo) => {
-              setSelectedJoForPerf(jo);
-              setCurrentView('performance');
-            }}
-            onBackToStandard={() => setCurrentView('dashboard')}
-          />
-        )}
-
-        {currentView === 'pipeline' && (
-          <JoPipelineView
-            jobOrders={jobOrders}
-            onOpenNewJo={() => setIsNewJoModalOpen(true)}
-            onSelectJoForCertificate={(jo) => setSelectedJoForCert(jo)}
-            onExecuteGlt={(jo) => {
-              setSelectedJoForGlt(jo);
-              setCurrentView('glt');
-            }}
-            onExecutePerf={(jo) => {
-              setSelectedJoForPerf(jo);
-              setCurrentView('performance');
-            }}
-          />
-        )}
-
-        {currentView === 'glt' && (
-          <GltGateView
-            jobOrders={jobOrders}
-            activeOperatorName={currentStation.name}
-            onOpenNewJo={() => setIsNewJoModalOpen(true)}
-            selectedJoForGlt={selectedJoForGlt}
-            onSelectJoForGlt={setSelectedJoForGlt}
-          />
-        )}
-
-        {currentView === 'performance' && (
-          <PerformanceAreaView
-            jobOrders={jobOrders}
-            workstations={workstations}
-            templates={templates}
-            currentStation={currentStation}
-            activeOperatorName={currentStation.name}
-            selectedJoForPerf={selectedJoForPerf}
-            onSelectJoForPerf={setSelectedJoForPerf}
-          />
-        )}
-
-        {currentView === 'supervisor' && (
-          <SupervisorDispatchView
-            jobOrders={jobOrders}
-            workstations={workstations}
-          />
-        )}
-
-        {currentView === 'mri' && (
-          <MriDefectView
-            mriRecords={mriRecords}
-            jobOrders={jobOrders}
-            supervisorName={currentStation.name}
-          />
-        )}
-
-        {currentView === 'qamaster' && (
-          <QaMasterView
-            templates={templates}
-          />
-        )}
-
+        {view === 'dashboard' && <DashboardView jobOrders={jobOrders} workstations={workstations}
+          onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
+          onOpenNewJo={openReceiving} onNavigateToCapacity={() => selectView('capacity')} />}
+        {view === 'capacity' && <NetflixCapacityView jobOrders={jobOrders} workstations={workstations} templates={templates}
+          onOpenNewJo={openReceiving} onExecuteGlt={(job) => openGate(job, 'glt')}
+          onExecutePerf={(job) => openGate(job, 'performance')} onBackToStandard={() => selectView('dashboard')} />}
+        {view === 'pipeline' && <JoPipelineView jobOrders={jobOrders} onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined}
+          onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
+          onExecutePerf={(job) => openGate(job, 'performance')} />}
+        {view === 'glt' && <GltGateView jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
+          onOpenNewJo={openReceiving} selectedJoForGlt={gltOrder} onSelectJoForGlt={setGltOrder} />}
+        {view === 'performance' && <PerformanceAreaView key={currentStation.code} jobOrders={jobOrders}
+          workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
+          canSubmit={canOperate} selectedJoForPerf={perfOrder} onSelectJoForPerf={setPerfOrder} />}
+        {view === 'supervisor' && canDispatch && <SupervisorDispatchView jobOrders={jobOrders} workstations={workstations} />}
+        {view === 'mri' && <MriDefectView mriRecords={mriRecords} jobOrders={jobOrders} canResolve={canDispatch} />}
+        {view === 'qamaster' && canManageTemplates && <QaMasterView templates={templates} />}
       </main>
-
-      {/* Footer */}
-      <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-500 no-print flex flex-col sm:flex-row items-center justify-between max-w-7xl mx-auto w-full">
-        <div>
-          <strong>DynoDyn Lite V1</strong> — PT Komatsu Remanufacturing Asia
-        </div>
-        <div className="flex items-center gap-4 text-[11px] text-slate-400 mt-2 sm:mt-0">
-          <span>Connected to Cloud Firestore</span>
-          <span>·</span>
-          <span>Single Source of Truth</span>
-          <span>·</span>
-          <span>All 11 Nodes Synchronized</span>
-        </div>
+      <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-600">
+        DynoDyn Lite V1 · Live queues and up to {recentHistoryLimit} recent completed orders and resolved MRI records
       </footer>
-
-      {/* MODALS */}
-      <StationHubModal
-        isOpen={isStationHubOpen}
-        onClose={() => setIsStationHubOpen(false)}
-        stations={workstations}
-        currentStation={currentStation}
-        onSelectStation={handleSelectStation}
-      />
-
-      <NewJoModal
-        isOpen={isNewJoModalOpen}
-        onClose={() => setIsNewJoModalOpen(false)}
-        activeOperatorName={currentStation.name}
-      />
-
-      <CertificateModal
-        isOpen={!!selectedJoForCert}
-        onClose={() => setSelectedJoForCert(null)}
-        jobOrder={selectedJoForCert}
-        attempts={attempts}
-      />
-
+      <StationHubModal isOpen={stationHub} onClose={() => setStationHub(false)} stations={availableStations}
+        currentStation={currentStation} onSelectStation={selectStation} />
+      <NewJoModal isOpen={newJo} onClose={() => setNewJo(false)} />
+      {historyOrder && <OrderHistory key={historyOrder.id} job={historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>
   );
 }

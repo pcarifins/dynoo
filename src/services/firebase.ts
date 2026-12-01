@@ -1,111 +1,51 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInAnonymously, onAuthStateChanged, User } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { getAuth } from 'firebase/auth';
+import { initializeFirestore, memoryLocalCache } from 'firebase/firestore';
 
-export enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
+type PublicEnvironment = Record<string, string | undefined>;
+
+const fields = {
+  apiKey: 'VITE_FIREBASE_API_KEY',
+  authDomain: 'VITE_FIREBASE_AUTH_DOMAIN',
+  projectId: 'VITE_FIREBASE_PROJECT_ID',
+  appId: 'VITE_FIREBASE_APP_ID',
+  databaseId: 'VITE_FIREBASE_FIRESTORE_DATABASE_ID',
+} as const;
+
+export function readFirebaseConfig(env: PublicEnvironment) {
+  const value = (name: string) => env[name]?.trim() ?? '';
+  const databaseId = value(fields.databaseId) || '(default)';
+  const options = {
+    apiKey: value(fields.apiKey),
+    authDomain: value(fields.authDomain),
+    projectId: value(fields.projectId),
+    appId: value(fields.appId),
+  };
+  const invalid = [
+    !/^AIza[\w-]{35}$/.test(options.apiKey) && fields.apiKey,
+    !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$/i.test(options.authDomain) && fields.authDomain,
+    !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(options.projectId) && fields.projectId,
+    !/^1:\d+:web:[a-f0-9]+$/i.test(options.appId) && fields.appId,
+    (databaseId !== '(default)' && !/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(databaseId)) && fields.databaseId,
+  ].filter(Boolean);
+  if (invalid.length) throw new Error(`Missing or invalid Firebase configuration: ${invalid.join(', ')}. Set the build variables and rebuild DynoDyn.`);
+  return { options, databaseId };
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
+function createFirebase() {
+  const { options, databaseId } = readFirebaseConfig(import.meta.env ?? {});
+  const app = initializeApp(options);
+  const settings = { localCache: memoryLocalCache() };
+  return {
+    auth: getAuth(app),
+    db: databaseId === '(default)'
+      ? initializeFirestore(app, settings)
+      : initializeFirestore(app, settings, databaseId),
   };
 }
 
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
+let firebase: ReturnType<typeof createFirebase> | undefined;
 
-// Initialize Firebase App
-const app = initializeApp(firebaseConfig);
-
-// CRITICAL: Initialize Firestore with firestoreDatabaseId from configuration
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-
-// Initialize Authentication & Connection Test
-let authInitialized = false;
-
-export async function ensureAuth(): Promise<User | null> {
-  if (auth.currentUser) return auth.currentUser;
-  
-  return new Promise((resolve) => {
-    let resolved = false;
-    const timer = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        resolve(null);
-      }
-    }, 1500);
-
-    try {
-      const unsubscribe = onAuthStateChanged(auth, async (user) => {
-        unsubscribe();
-        if (resolved) return;
-        if (user) {
-          resolved = true;
-          clearTimeout(timer);
-          resolve(user);
-        } else {
-          try {
-            const cred = await signInAnonymously(auth);
-            if (!resolved) {
-              resolved = true;
-              clearTimeout(timer);
-              resolve(cred.user);
-            }
-          } catch {
-            if (!resolved) {
-              resolved = true;
-              clearTimeout(timer);
-              resolve(null);
-            }
-          }
-        }
-      });
-    } catch {
-      if (!resolved) {
-        resolved = true;
-        clearTimeout(timer);
-        resolve(null);
-      }
-    }
-  });
-}
-
-export async function testConnection(): Promise<boolean> {
-  try {
-    await ensureAuth();
-    await getDocFromServer(doc(db, 'systemConfig', 'connectionCheck'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase client is offline or initializing connection.');
-    }
-    return false;
-  }
+export function getFirebase() {
+  return firebase ??= createFirebase();
 }
