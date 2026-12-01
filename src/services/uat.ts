@@ -1,3 +1,5 @@
+import { bindingId, evaluateSheet, loadSheet, resolveProduct, type Product, type Process, type Sheet } from './checksheets';
+import { listCatalog } from './catalog';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { initializeAuth, inMemoryPersistence, signInWithEmailAndPassword } from 'firebase/auth';
 import {
@@ -54,8 +56,9 @@ async function rejected(operation: Promise<unknown>, matches: (error: unknown) =
 }
 
 export async function runScenarios(admin: Firestore, users: Record<Actor, Session>, stations: Workstation[],
-  templates: ChecksheetTemplate[], emit: (result: Result) => void) {
+  templates: ChecksheetTemplate[], emit: (result: Result) => void, digital = false) {
   const plan = stationPlan(stations);
+  const products = digital ? await listCatalog(admin, 'catalogProducts') as Product[] : [];
   for (const actor of ['dyno', 'bench'] as const) {
     const order = `UAT-${actor.toUpperCase()}-${crypto.randomUUID().toUpperCase()}`;
     let step = 'Load checksheet';
@@ -76,37 +79,76 @@ export async function runScenarios(admin: Firestore, users: Record<Actor, Sessio
       emit({ order, step, outcome: 'PASS', ...(at ? { at } : {}) });
     }
     try {
-      ensure(template, 'The saved Engine Assembly or Transmission checksheet is missing.');
-      const received = { joNumber: order, group, componentName: template.title,
-        model: template.modelFamilies[0] ?? 'UAT', serialNumber: order, priority: 'Normal' as const, notes: 'AUTOMATED STAGING UAT' };
+      const product = digital ? resolveProduct(products, group, isDyno ? 'HD785-7' : 'GD705A-5', isDyno ? 'ENGINE ASSY' : 'TRANSMISSION') : undefined;
+      ensure(!digital || product, 'The approved UAT reference product is missing.');
+      ensure(digital || template, 'The saved legacy UAT template is missing.');
+      if (product) {
+        for (const process of ['GLT','Performance'] as const) {
+          ensure((await getDocFromServer(doc(admin, 'sheetBindings', bindingId(product.id, process)))).exists(),
+            `Publish the ${process} checksheet for ${product.unitModel} ${product.component} before running UAT.`);
+        }
+      }
+      function synthetic(sheet: Sheet, ng: boolean) {
+        const answers: Record<string, string | number> = {};
+        for (const field of sheet.fields) {
+          answers[field.id] = field.kind === 'number' ? field.min ?? field.max ?? 0 :
+            field.kind === 'judgment' ? 'GOOD' : field.kind === 'dropdown' ? field.passing[0] ?? field.options[0] : 'Synthetic UAT';
+        }
+        if (ng) {
+          const field = sheet.fields.find((item) => item.kind === 'judgment' ||
+            (item.kind === 'number' && (item.min !== null || item.max !== null)) ||
+            (item.kind === 'dropdown' && item.passing.length && item.options.some((option) => !item.passing.includes(option))));
+          ensure(field, 'The approved Performance sheet has no rule that can generate an NG result.');
+          answers[field.id] = field.kind === 'judgment' ? 'NG' : field.kind === 'number'
+            ? (field.max !== null ? field.max + 1 : field.min! - 1)
+            : field.options.find((option) => !field.passing.includes(option))!;
+        }
+        ensure(evaluateSheet(sheet, answers).result === (ng ? 'NG' : 'GOOD'), 'Synthetic values did not exercise the intended judgment.');
+        return answers;
+      }
+      const digitalRuns = new Map<number, Parameters<Workflow['submitDigital']>[0]>();
+      async function submission(flow: Workflow, process: Process, version: number, code: string, ng = false) {
+        let payload = digitalRuns.get(version);
+        if (!payload) {
+          const revisionId = (await read())?.activeTest?.sheetRevisionId;
+          ensure(revisionId, 'No published revision is pinned to this run.');
+          const sheet = await loadSheet(admin, revisionId);
+          payload = { joId: order, workflowVersion: version, stationCode: code, testType: process,
+            revisionId, answers: synthetic(sheet, ng), notes: 'Synthetic staging UAT' };
+          digitalRuns.set(version, payload);
+        }
+        await flow.submitDigital(payload);
+      }
+      const received = { joNumber: order, group, ...(product ? { productId: product.id } : {}), componentName: product?.component ?? template?.title ?? '',
+        model: product?.unitModel ?? template?.modelFamilies[0] ?? 'UAT', serialNumber: order, priority: 'Normal' as const, notes: 'AUTOMATED STAGING UAT' };
       const pass: Record<string, TestMeasurementRecord> = {};
-      for (const item of template.sections.flatMap((section) => section.items)) {
+      for (const item of (template?.sections ?? []).flatMap((section) => section.items)) {
         pass[item.id] = { value: item.type === 'number' ? item.min ?? item.max ?? 0 : 'Synthetic satisfactory reading',
           result: 'GOOD', ...(item.unit ? { unit: item.unit } : {}) };
       }
       const failedKey = Object.keys(pass)[0];
-      ensure(failedKey, 'Saved checksheet contains no measurements.');
+      ensure(digital || failedKey, 'Saved legacy checksheet contains no measurements.');
       const fail = { ...pass, [failedKey]: { ...pass[failedKey], result: 'NG' as const } };
       const good = { fuel: true, water: true, combustion: true, lubrication: true };
       const startGlt = { joId: order, workflowVersion: 0, stationCode: gltCode, testType: 'GLT' as const };
       const finishGlt = { ...startGlt, workflowVersion: 1, notes: 'Synthetic GLT', checks: good };
       const startPerf = { joId: order, workflowVersion: 3, stationCode, testType: 'Performance' as const };
       const finishPerf = { joId: order, workflowVersion: 4, stationCode, measurements: fail, overallResult: 'NG' as const,
-        notes: 'Synthetic NG for retest', templateId: template.id, templateVersion: template.version };
+        notes: 'Synthetic NG for retest', templateId: template?.id ?? '', templateVersion: template?.version ?? '' };
       const duplicate = (error: unknown) => error instanceof Error && /changed|already exists/.test(error.message);
 
       await check('JO receiving', async () => { await glt.createJobOrder(received); return (await read())!.receiveDate; });
       await check('Reject duplicate JO', () => rejected(glt.createJobOrder(received), duplicate));
       await check('GLT start', async () => { await glt.startTest(startGlt); return (await read())!.activeTest.startedAt; });
       await check('Reject duplicate start', () => rejected(glt.startTest(startGlt), duplicate));
-      await check('GLT GOOD', async () => { await glt.submitGltInspection(finishGlt); return (await read())!.gltFinishDate; });
-      await check('Reject duplicate finish', () => rejected(glt.submitGltInspection(finishGlt), duplicate));
+      await check('GLT GOOD', async () => { await (digital ? submission(glt, 'GLT', 1, gltCode) : glt.submitGltInspection(finishGlt)); return (await read())!.gltFinishDate; });
+      await check('Reject duplicate finish', () => rejected(digital ? submission(glt, 'GLT', 1, gltCode) : glt.submitGltInspection(finishGlt), duplicate));
       await check('Performance allocation', async () => {
         await supervisor.allocateWorkstation({ joId: order, workflowVersion: 2, stationCode, queueOrder: 99 });
         return (await read())!.updatedAt;
       });
       await check('Performance start', async () => { await performance.startTest(startPerf); return (await read())!.activeTest.startedAt; });
-      await check('Performance NG', async () => { await performance.submitPerformanceTest(finishPerf); return (await read())!.lastPerformanceFinishedAt; });
+      await check('Performance NG', async () => { await (digital ? submission(performance, 'Performance', 4, stationCode, true) : performance.submitPerformanceTest(finishPerf)); return (await read())!.lastPerformanceFinishedAt; });
       await check('Supervisor retest authorization', async () => {
         await supervisor.authorizeRetest({ joId: order, workflowVersion: 5, correctiveAction: 'Synthetic correction' });
         return (await read())!.retest.authorizedAt;
@@ -115,7 +157,8 @@ export async function runScenarios(admin: Firestore, users: Record<Actor, Sessio
         await performance.startTest({ ...startPerf, workflowVersion: 6 }); return (await read())!.activeTest.startedAt;
       });
       await check('Retest GOOD', async () => {
-        await performance.submitPerformanceTest({ ...finishPerf, workflowVersion: 7, measurements: pass, overallResult: 'GOOD', notes: 'Synthetic GOOD' });
+        if (digital) await submission(performance, 'Performance', 7, stationCode);
+        else await performance.submitPerformanceTest({ ...finishPerf, workflowVersion: 7, measurements: pass, overallResult: 'GOOD', notes: 'Synthetic GOOD' });
         return (await read())!.completedAt;
       });
       step = 'Verify persisted history and Lead Time';
@@ -130,6 +173,7 @@ export async function runScenarios(admin: Firestore, users: Record<Actor, Sessio
         initial.overallResult === 'GOOD' && retest.retest.authorizedByUid === users.supervisor.uid &&
         retest.retest.previousAttemptId === ng.id && retest.retest.previousFinishedAt.isEqual(ng.finishedAt) &&
         initial.finishedAt.isEqual(job.gltFinishDate) && retest.finishedAt.isEqual(job.completedAt), 'Saved attempt links or identities differ.');
+      ensure(!digital || history.every((attempt) => typeof attempt.sheetRevisionId === 'string'), 'A digital attempt is missing its pinned revision.');
       const points = [job.receiveDate, initial.startedAt, initial.finishedAt, ng.startedAt, ng.finishedAt, retest.startedAt, retest.finishedAt];
       ensure(points.every((point) => point instanceof Timestamp), 'An official timestamp is missing.');
       const phases = points.slice(1).map((point, index) => durationBetween(points[index], point));
@@ -175,7 +219,7 @@ export async function runStagingUat(credentials: Credentials, stations: Workstat
         !Object.values(sessions).some((session) => session.uid === user.uid), `Incorrect or duplicate ${actor} staff profile.`);
       sessions[actor] = { flow: createWorkflow(testDb, user.uid), db: testDb, uid: user.uid };
     }
-    await runScenarios(db, sessions, stations, templates, emit);
+    await runScenarios(db, sessions, stations, templates, emit, true);
   } finally {
     await Promise.allSettled(apps.map(async ({ app, db: testDb }) => {
       try { if (testDb) await terminate(testDb); } finally { await deleteApp(app); }

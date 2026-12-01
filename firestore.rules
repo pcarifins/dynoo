@@ -88,13 +88,35 @@ service cloud.firestore {
         request.resource.data.workflowVersion == resource.data.get('workflowVersion', 0) + 1;
     }
 
+    function digitalRequired() {
+      let path = /databases/$(database)/documents/systemConfig/checksheets;
+      return exists(path) && get(path).data.enabled == true;
+    }
+
+    function matchesProduct(data, product) {
+      return product.active == true && product.group == data.group &&
+        product.component == data.componentName && product.unitModel == data.model;
+    }
+
+    function validProduct(data) {
+      let id = data.get('productId', null);
+      return id == null ? !digitalRequired() :
+        text(id, 1, 120) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data);
+    }
+
+    function pinned(run, order) {
+      let id = order.get('productId', null);
+      let binding = id + '--' + run.testType;
+      return run.sheetRevisionId == get(/databases/$(database)/documents/sheetBindings/$(binding)).data.sheetId;
+    }
+
     function orderCreation(id, data) {
-      return roleIn(['operator', 'supervisor', 'admin']) &&
+      return roleIn(['operator', 'supervisor', 'admin']) && validProduct(data) &&
         data.keys().hasOnly([
           'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
           'notes', 'status', 'gltStatus', 'performanceStatus', 'assignedStation', 'assignedStationCode',
           'queueOrder', 'priority', 'createdBy', 'workflowVersion', 'gltAttempts', 'performanceAttempts',
-          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt'
+          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId'
         ]) &&
         id.matches('^[A-Z0-9][A-Z0-9_-]{0,63}$') && data.id == id && data.joNumber == id &&
         data.group in ['Engine', 'Power Train'] &&
@@ -123,7 +145,8 @@ service cloud.firestore {
       let count = glt ? 'gltAttempts' : 'performanceAttempts';
       return before.get('activeTest', null) == null && before.get('openMriId', null) == null &&
         only(['activeTest', marker, 'workflowVersion', 'updatedAt']) &&
-        run.keys().hasOnly(['testType', 'startedAt', 'operatorUid', 'stationCode']) &&
+        run.keys().hasOnly(['testType', 'startedAt', 'operatorUid', 'stationCode', 'sheetRevisionId']) &&
+        (before.get('productId', null) == null ? run.get('sheetRevisionId', null) == null : pinned(run, before)) &&
         run.operatorUid == request.auth.uid && run.startedAt == request.time &&
         run.stationCode in profile.stationCodes &&
         (before.get(count, 0) == 0 ? after[marker] == request.time : after.get(marker, null) == before.get(marker, null)) &&
@@ -239,13 +262,84 @@ service cloud.firestore {
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
     }
 
+    function numericField(field, value) {
+      return value is number && value >= -1000000000000 && value <= 1000000000000;
+    }
+
+    function validValue(field, value) {
+      return field.kind == 'number' ? numericField(field, value) :
+        (field.kind == 'judgment' ? value in ['GOOD', 'NG'] :
+        (field.kind == 'dropdown' ? value in field.options : text(value, 1, 1000)));
+    }
+
+    function passesField(field, value) {
+      return field.kind == 'number' ?
+        ((field.min == null || value >= field.min) && (field.max == null || value <= field.max)) :
+        (field.kind == 'judgment' ? value == 'GOOD' :
+          (field.kind != 'dropdown' || field.passing.size() == 0 || value in field.passing));
+    }
+
+    function validMeasurement(field, measurement, failures) {
+      return measurement == null ? !field.required :
+        measurement.keys().hasOnly(['value', 'result', 'unit', 'min', 'max']) &&
+        validValue(field, measurement.value) && measurement.unit == field.unit &&
+        measurement.get('min', null) == field.min && measurement.get('max', null) == field.max &&
+        (passesField(field, measurement.value)
+          ? (measurement.result == 'GOOD' && !(field.id in failures))
+          : (measurement.result == 'NG' && field.id in failures));
+    }
+
+    function atField(sheet, data, index) {
+      return sheet.fields.size() <= index ||
+        (sheet.fieldIds[index] == sheet.fields[index].id &&
+          validMeasurement(sheet.fields[index], data.measurements.get(sheet.fields[index].id, null), data.failedParameters));
+    }
+
+    function verificationPath(id) {
+      return /databases/$(database)/documents/sheetChecks/$(id);
+    }
+
+    function verifiedPart(attemptId, part) {
+      let id = attemptId + '--' + string(part);
+      let proof = getAfter(verificationPath(id)).data;
+      return proof.attemptId == attemptId && proof.part == part && proof.checkedAt == request.time;
+    }
+
+    function digitalAttempt(data, job) {
+      let id = data.sheetRevisionId;
+      let sheet = get(/databases/$(database)/documents/sheetRevisions/$(id)).data;
+      return job.activeTest.sheetRevisionId == id && sheet.productId == job.productId && sheet.process == data.testType &&
+        data.templateId == sheet.templateId && data.templateVersion == string(sheet.templateRevision) &&
+        data.measurements.keys().hasOnly(sheet.fieldIds) && data.measurements.keys().hasAll(data.failedParameters) &&
+        verifiedPart(data.id, 0) && (sheet.fields.size() <= 4 || verifiedPart(data.id, 1));
+    }
+
+    // Split validation across immutable writes to fit the per-operation expression budget.
+    function checkPart(id, proof) {
+      let attempt = getAfter(attemptPath(proof.attemptId)).data;
+      let revisionId = attempt.sheetRevisionId;
+      let sheet = get(/databases/$(database)/documents/sheetRevisions/$(revisionId)).data;
+      let offset = proof.part * 4;
+      return proof.keys().hasOnly(['attemptId', 'part', 'checkedAt']) &&
+        proof.part in [0, 1] && id == proof.attemptId + '--' + string(proof.part) &&
+        proof.checkedAt == request.time && attempt.operatorUid == request.auth.uid &&
+        attempt.finishedAt == request.time && !exists(attemptPath(proof.attemptId)) &&
+        offset < sheet.fields.size() &&
+        atField(sheet, attempt, offset) && atField(sheet, attempt, offset + 1) &&
+        atField(sheet, attempt, offset + 2) && atField(sheet, attempt, offset + 3);
+    }
+
+    match /sheetChecks/{id} {
+      allow create: if passwordUser() && checkPart(id, request.resource.data);
+    }
+
     function createAttempt(id, data, profile) {
       let before = get(orderPath(data.joId)).data;
       let after = getAfter(orderPath(data.joId)).data;
       return allowedRole(profile, ['operator']) &&
         data.keys().hasOnly(['id', 'joId', 'joNumber', 'testType', 'attemptNumber', 'stationCode', 'stationName',
           'operatorUid', 'operator', 'measurements', 'overallResult', 'failedParameters', 'notes', 'createdAt',
-          'templateId', 'templateVersion', 'startedAt', 'finishedAt', 'retest']) &&
+          'templateId', 'templateVersion', 'startedAt', 'finishedAt', 'retest', 'sheetRevisionId']) &&
         data.id == id && data.joNumber == before.joNumber &&
         data.operatorUid == request.auth.uid && data.operator == profile.displayName &&
         data.stationCode in profile.stationCodes && data.createdAt == request.time &&
@@ -261,8 +355,68 @@ service cloud.firestore {
              (data.testType == 'Performance' && data.failedParameters == ['Operator review'] && text(data.notes, 1, 4000))))) &&
         after.lastAttemptId == id && before.get('lastAttemptId', null) != id &&
         after.updatedAt == request.time &&
-        ((data.testType == 'GLT' && gltAttempt(data, before)) ||
-         (data.testType == 'Performance' && performanceAttempt(data, before)));
+        (before.get('productId', null) != null
+          ? digitalAttempt(data, before)
+          : data.get('sheetRevisionId', null) == null && ((data.testType == 'GLT' && gltAttempt(data, before)) ||
+            (data.testType == 'Performance' && performanceAttempt(data, before))));
+    }
+
+    match /systemConfig/checksheets {
+      allow get: if activeStaff();
+    }
+
+    function draftRevision(id, data) {
+      return data.id == id && data.updatedAt == request.time && data.status == 'DRAFT' &&
+        data.revision is int && data.revision > 0;
+    }
+
+    match /{catalog}/{id} {
+      allow read: if activeStaff() && catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'];
+      allow create: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'] &&
+        roleIn(['admin', 'qaMaster']) && draftRevision(id, request.resource.data) && request.resource.data.revision == 1;
+      allow update: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'] &&
+        roleIn(['admin', 'qaMaster']) && draftRevision(id, request.resource.data) &&
+        request.resource.data.revision == resource.data.revision + 1;
+    }
+
+    function validSheet(id, sheet) {
+      let productId = sheet.productId;
+      let product = get(/databases/$(database)/documents/catalogProducts/$(productId)).data;
+      let rel = get(/databases/$(database)/documents/catalogRelationships/$(sheet.relationshipId)).data;
+      let template = get(/databases/$(database)/documents/catalogTemplates/$(sheet.templateId)).data;
+      let profile = get(/databases/$(database)/documents/catalogStandards/$(sheet.profileId)).data;
+      let binding = sheet.bindingId;
+      return sheet.id == id && id == binding + '--' + string(sheet.revision) &&
+        binding == sheet.productId + '--' + sheet.process && sheet.process in ['GLT', 'Performance'] &&
+        rel.productId == sheet.productId && rel.process == sheet.process && rel.templateId == sheet.templateId &&
+        rel.profileId == sheet.profileId && rel.revision == sheet.relationshipRevision &&
+        template.revision == sheet.templateRevision && profile.revision == sheet.profileRevision &&
+        profile.templateId == sheet.templateId && template.process == sheet.process &&
+        product.active == true && product.unitModel == profile.unitModel && product.compGroup == template.compGroup &&
+        sheet.approvedBy == request.auth.uid && sheet.approvedAt == request.time &&
+        sheet.fields is list && sheet.fields.size() > 0 && sheet.fields.size() <= 8 &&
+        sheet.fieldIds is list && sheet.fieldIds.size() == sheet.fields.size() &&
+        getAfter(/databases/$(database)/documents/sheetBindings/$(binding)).data.sheetId == id;
+    }
+
+    match /sheetRevisions/{id} {
+      allow read: if activeStaff();
+      allow create: if roleIn(['admin', 'qaMaster']) && validSheet(id, request.resource.data);
+    }
+
+    function validBinding(id, version) {
+      let data = request.resource.data;
+      let sheetId = data.sheetId;
+      let sheet = getAfter(/databases/$(database)/documents/sheetRevisions/$(sheetId)).data;
+      return data.revision == version && data.updatedAt == request.time &&
+        sheet.bindingId == id && sheet.revision == version && sheet.productId == data.productId &&
+        sheet.process == data.process && sheet.approvedAt == request.time;
+    }
+
+    match /sheetBindings/{id} {
+      allow read: if activeStaff();
+      allow create: if roleIn(['admin', 'qaMaster']) && validBinding(id, 1);
+      allow update: if roleIn(['admin', 'qaMaster']) && validBinding(id, resource.data.revision + 1);
     }
 
     match /systemConfig/uat {
@@ -320,6 +474,12 @@ service cloud.firestore {
         request.resource.data.compatibleGroups is list && request.resource.data.compatibleGroups.size() > 0 &&
         request.resource.data.compatibleGroups.hasOnly(['Engine', 'Power Train']) &&
         request.resource.data.status == 'Idle';
+    }
+
+    match /workstations/{id} {
+      allow update: if roleIn(['admin']) &&
+        only(['status', 'description']) && request.resource.data.status in ['Idle', 'Testing', 'Maintenance'] &&
+        text(request.resource.data.description, 1, 500);
     }
 
     match /{document=**} {

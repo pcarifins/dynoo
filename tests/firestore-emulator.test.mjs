@@ -450,3 +450,79 @@ test('isolated UAT actors run two real workflows and cannot access operational o
   assert.equal(results.filter((row) => row.at instanceof Timestamp).length, 18);
   assert.equal(admin.auth.currentUser.uid, admin.uid);
 }, 30000);
+
+test('published digital revisions pin active runs and both UAT tracks use approved sheets', async () => {
+  const { importReference, saveDraft } = await import('../src/services/catalog.ts');
+  const { publishSheet, bindingId } = await import('../src/services/checksheets.ts');
+  const messages = [];
+  await importReference(qaMaster.db, (line) => messages.push(line));
+  assert.match(messages[0], /169 new drafts/);
+  assert.match(messages[1], /17 new drafts/);
+  const product = 'pm-engine-hd7857-engineassy';
+  const bench = 'pm-ptppm-pt-gd705a5-transmission';
+  const gltId = bindingId(product, 'GLT');
+  assert.equal((await read(admin.db, 'catalogRelationships', gltId)).status, 'DRAFT');
+  await denied(publishSheet(operator.db, operator.uid, gltId));
+  await denied(saveDraft(operator.db, 'catalogProducts', 'extra', {}, 0));
+  await Promise.all([[product, 'GLT'], [bench, 'GLT'], [product, 'Performance'], [bench, 'Performance']].map(
+    ([productId, process]) => publishSheet(qaMaster.db, qaMaster.uid, bindingId(productId, process))));
+  const id = idFor('PINNED');
+  const engine = await read(admin.db, 'catalogProducts', product);
+  await operator.workflow.createJobOrder({ ...registration(id), productId: product, componentName: engine.component, model: engine.unitModel });
+  await startGlt(id, 0);
+  const pinned = (await job(id)).activeTest.sheetRevisionId;
+  assert.equal(pinned, gltId + '--1');
+  const old = await read(admin.db, 'sheetRevisions', pinned);
+  const profile = await read(admin.db, 'catalogStandards', old.profileId);
+  await saveDraft(qaMaster.db, 'catalogStandards', old.profileId, { ...profile, checkingPointStandards: [
+    { itemId: old.fields[0].id, mandatory: false },
+  ] }, profile.revision);
+  await publishSheet(qaMaster.db, qaMaster.uid, gltId);
+  await denied(updateDoc(doc(admin.db, 'sheetRevisions', pinned), { name: 'Rewrite' }));
+  assert.deepEqual((await read(admin.db, 'sheetRevisions', pinned)).fields, old.fields);
+  const answers = Object.fromEntries(old.fields.map((field) => [field.id, 'GOOD']));
+  await assert.rejects(operator.workflow.submitDigital({ joId: id, stationCode: 'GLT-E', workflowVersion: 1,
+    testType: 'GLT', revisionId: gltId + '--2', answers, notes: '' }), /pinned/);
+  const forged = doc(operator.db, 'testingAttempts', idFor('FORGED-DIGITAL'));
+  const draft = writeBatch(operator.db);
+  const stored = await job(id);
+  const measurements = Object.fromEntries(old.fields.map((field, index) => [
+    field.id, { value: index === 0 ? 'NG' : 'GOOD', result: 'GOOD', unit: field.unit },
+  ]));
+  draft.set(forged, { id: forged.id, joId: id, joNumber: id, testType: 'GLT', attemptNumber: 1,
+    stationCode: 'GLT-E', stationName: 'GLT Engine Gate', operatorUid: operator.uid, operator: 'operator',
+    measurements, overallResult: 'GOOD', failedParameters: [], notes: '', createdAt: serverTimestamp(),
+    templateId: old.templateId, templateVersion: String(old.templateRevision), startedAt: stored.activeTest.startedAt,
+    finishedAt: serverTimestamp(), retest: null, sheetRevisionId: pinned });
+  for (const part of [0, 1]) draft.set(doc(operator.db, 'sheetChecks', forged.id + '--' + part), {
+    attemptId: forged.id, part, checkedAt: serverTimestamp(),
+  });
+  draft.update(doc(operator.db, 'jobOrders', id), {
+    status: 'In Performance', gltStatus: 'GOOD', gltInspector: 'operator', gltFinishDate: serverTimestamp(),
+    gltAttempts: 1, workflowVersion: 2, lastAttemptId: forged.id, activeTest: null, retest: null,
+    lastGltFinishedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  await denied(draft.commit());
+  assert.equal((await job(id)).activeTest.sheetRevisionId, pinned);
+  await operator.workflow.submitDigital({ joId: id, stationCode: 'GLT-E', workflowVersion: 1,
+    testType: 'GLT', revisionId: pinned, answers, notes: '' });
+  assert.equal((await attempts(id))[0].sheetRevisionId, pinned);
+
+  await denied(setDoc(doc(admin.db, 'systemConfig', 'checksheets'), { enabled: true }));
+  const activation = await fetch(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/systemConfig/checksheets`, {
+    method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { enabled: { booleanValue: true } } }),
+  });
+  assert.ok(activation.ok, await activation.text());
+  await denied(operator.workflow.createJobOrder(registration(idFor('MISSING-PRODUCT'))));
+  const plan = stationPlan(INITIAL_WORKSTATIONS);
+  const glt = await client('digital-uat-glt', 'operator', plan.glt, true, true);
+  const dyno = await client('digital-uat-dyno', 'operator', plan.dyno, true, true);
+  const benchClient = await client('digital-uat-bench', 'operator', plan.bench, true, true);
+  const reviewer = await client('digital-uat-supervisor', 'supervisor', [], true, true);
+  const results = [];
+  await runScenarios(admin.db, { glt, dyno, bench: benchClient, supervisor: reviewer }, INITIAL_WORKSTATIONS,
+    INITIAL_CHECKSHETS, (row) => results.push(row), true);
+  assert.deepEqual(results.filter((row) => row.outcome === 'FAIL'), []);
+  assert.equal(results.length, 28);
+}, 60000);
