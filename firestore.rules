@@ -11,6 +11,7 @@ service cloud.firestore {
 
     function validProfile(profile) {
       return profile.active == true && profile.role in ['operator', 'supervisor', 'qaMaster', 'admin'] &&
+        (profile.get('uatOnly', false) != true || (profile.role in ['operator', 'supervisor'] && profile.uatExpiresAt > request.time)) &&
         text(profile.displayName, 1, 120) && profile.stationCodes is list;
     }
 
@@ -24,6 +25,22 @@ service cloud.firestore {
 
     function roleIn(roles) {
       return passwordUser() && allowedRole(staff(), roles);
+    }
+
+    function testStaff() {
+      return staff().get('uatOnly', false) == true;
+    }
+
+    function uatEnabled() {
+      return get(/databases/$(database)/documents/systemConfig/uat).data.enabled == true;
+    }
+
+    function testOrder(id) {
+      return id.matches('^UAT-.*');
+    }
+
+    function canWriteOrder(id) {
+      return testOrder(id) ? testStaff() && uatEnabled() : !testStaff();
     }
 
     function text(value, min, max) {
@@ -248,24 +265,29 @@ service cloud.firestore {
          (data.testType == 'Performance' && performanceAttempt(data, before)));
     }
 
+    match /systemConfig/uat {
+      allow get: if roleIn(['admin']);
+    }
+
     match /staff/{uid} {
       allow get: if passwordUser() && request.auth.uid == uid;
     }
 
     match /jobOrders/{id} {
-      allow read: if activeStaff();
-      allow create: if orderCreation(id, request.resource.data);
-      allow update: if passwordUser() && resource.data.status != 'Done' && workflowAdvance() && updateOrder(id, staff());
+      allow get: if activeStaff() && (!testStaff() || (testOrder(id) && uatEnabled()));
+      allow list: if activeStaff() && !testStaff();
+      allow create: if orderCreation(id, request.resource.data) && canWriteOrder(id);
+      allow update: if passwordUser() && resource.data.status != 'Done' && canWriteOrder(id) && workflowAdvance() && updateOrder(id, staff());
     }
 
     match /testingAttempts/{id} {
-      allow get: if activeStaff();
-      allow list: if activeStaff() && request.query.limit <= 50;
-      allow create: if passwordUser() && createAttempt(id, request.resource.data, staff());
+      allow get: if activeStaff() && (!testStaff() || (testOrder(resource.data.joId) && uatEnabled()));
+      allow list: if activeStaff() && !testStaff() && request.query.limit <= 50;
+      allow create: if passwordUser() && canWriteOrder(request.resource.data.joId) && createAttempt(id, request.resource.data, staff());
     }
 
     match /mriRecords/{id} {
-      allow read: if activeStaff();
+      allow read: if activeStaff() && !testStaff();
     }
 
     match /clockSamples/{uid} {

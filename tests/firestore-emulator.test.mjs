@@ -1,3 +1,4 @@
+import { runScenarios, stagingEnabled, stationPlan } from '../src/services/uat.ts';
 import assert from 'node:assert/strict';
 import { after, before, test as nodeTest } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase/app';
@@ -35,7 +36,7 @@ function requireEmulators() {
   }
 }
 
-async function client(label, role, stationCodes = [], active = true) {
+async function client(label, role, stationCodes = [], active = true, uatOnly = false, expiry = Date.now() + 3600000) {
   const app = initializeApp({ apiKey: 'demo-key', projectId, appId: '1:1:web:phase1' }, `${label}-${runId}`);
   const auth = getAuth(app);
   connectAuthEmulator(auth, `http://${authAddress}`, { disableWarnings: true });
@@ -58,7 +59,8 @@ async function client(label, role, stationCodes = [], active = true) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
       body: JSON.stringify({ fields: {
-        role: { stringValue: role },
+        role: { stringValue: role }, uatOnly: { booleanValue: uatOnly },
+        ...(uatOnly ? { uatExpiresAt: { timestampValue: new Date(expiry).toISOString() } } : {}),
         active: { booleanValue: active },
         displayName: { stringValue: label },
         stationCodes: { arrayValue: { values: stationCodes.map((code) => ({ stringValue: code })) } },
@@ -66,7 +68,7 @@ async function client(label, role, stationCodes = [], active = true) {
     });
     if (!response.ok) throw new Error(`Could not provision ${label}: ${await response.text()}`);
   }
-  result.workflow = createWorkflow(db, result.uid);
+  result.flow = result.workflow = createWorkflow(db, result.uid);
   return result;
 }
 
@@ -411,3 +413,40 @@ test('legacy MRI review can resume via its immutable NG attempt and leaves MRI h
   assert.equal(retest.retest.previousFinishedAt, null);
   assert.equal((await job(id)).firstGltStartedAt, undefined);
 });
+
+test('staging UAT gate rejects other projects, origins and disabled builds', () => {
+  const origin = 'https://dynodyn-staging.pages.dev';
+  assert.equal(stagingEnabled('true', 'dynodyn-staging', origin), true);
+  assert.equal(stagingEnabled('false', 'dynodyn-staging', origin), false);
+  assert.equal(stagingEnabled('true', 'another-project', origin), false);
+  assert.equal(stagingEnabled('true', 'dynodyn-staging', 'https://preview.pages.dev'), false);
+});
+
+test('isolated UAT actors run two real workflows and cannot access operational orders', async () => {
+  const plan = stationPlan(INITIAL_WORKSTATIONS);
+  const glt = await client('uat-glt', 'operator', plan.glt, true, true);
+  const dyno = await client('uat-dyno', 'operator', plan.dyno, true, true);
+  const bench = await client('uat-bench', 'operator', plan.bench, true, true);
+  const reviewer = await client('uat-supervisor', 'supervisor', [], true, true);
+  const toggle = doc(admin.db, 'systemConfig', 'uat');
+  await denied(setDoc(toggle, { enabled: true }));
+  await denied(glt.workflow.createJobOrder(registration(idFor('NO-SWITCH').replace('PH1-', 'UAT-'))));
+  const response = await fetch(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/systemConfig/uat`, {
+    method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { enabled: { booleanValue: true } } }),
+  });
+  assert.ok(response.ok, await response.text());
+  await denied(operator.workflow.createJobOrder(registration(idFor('NORMAL-STAFF').replace('PH1-', 'UAT-'))));
+  await denied(glt.workflow.createJobOrder(registration(idFor('NORMAL-JO'))));
+  await denied(getDocsFromServer(collection(glt.db, 'jobOrders')));
+  const expired = await client('uat-expired', 'operator', plan.glt, true, true, Date.now() - 1000);
+  await denied(expired.workflow.createJobOrder(registration(idFor('EXPIRED').replace('PH1-', 'UAT-'))));
+  const results = [];
+  await runScenarios(admin.db, { glt, dyno, bench, supervisor: reviewer }, INITIAL_WORKSTATIONS, INITIAL_CHECKSHETS,
+    (row) => results.push(row));
+  assert.deepEqual(results.filter((row) => row.outcome === 'FAIL'), []);
+  assert.equal(results.length, 28);
+  assert.equal(new Set(results.map((row) => row.order)).size, 2);
+  assert.equal(results.filter((row) => row.at instanceof Timestamp).length, 18);
+  assert.equal(admin.auth.currentUser.uid, admin.uid);
+}, 30000);
