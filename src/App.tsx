@@ -8,7 +8,8 @@ import { JoPipelineView } from './components/JoPipelineView';
 import { GltGateView } from './components/GltGateView';
 import { PerformanceAreaView } from './components/PerformanceAreaView';
 import { SupervisorDispatchView } from './components/SupervisorDispatchView';
-import { MriDefectView } from './components/MriDefectView';
+import { RetestReview } from './components/RetestReview';
+import { ServerClock } from './components/ProcessTiming';
 import { QaMasterView } from './components/QaMasterView';
 import { NetflixCapacityView } from './components/NetflixCapacityView';
 import { NewJoModal } from './components/NewJoModal';
@@ -92,15 +93,16 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
       </AccessPage>
     );
   }
-  return <Workspace key={`${access.uid}:${access.profile.role}`} profile={access.profile} onSignOut={endSession} sessionError={sessionError} />;
+  return <ServerClock key={access.uid} uid={access.uid}><Workspace key={access.profile.role} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} /></ServerClock>;
 }
 
 const feedNames: Record<Feed, string> = {
   activeOrders: 'Active job orders', completedOrders: 'Completed job orders', workstations: 'Workstations',
-  templates: 'Checksheets', openMri: 'Open MRI', resolvedMri: 'Resolved MRI',
+  templates: 'Checksheets',
 };
 
-function Workspace({ profile, onSignOut, sessionError }: {
+function Workspace({ uid, profile, onSignOut, sessionError }: {
+  uid: string;
   profile: StaffProfile;
   onSignOut: () => void;
   sessionError: string;
@@ -143,8 +145,6 @@ function Workspace({ profile, onSignOut, sessionError }: {
   const jobOrders = [...jobsById.values()].sort((a, b) => (Date.parse(b.receiveDate) || 0) - (Date.parse(a.receiveDate) || 0));
   const workstations = rows('workstations');
   const templates = rows('templates');
-  const mriById = new Map([...rows('resolvedMri'), ...rows('openMri')].map((record) => [record.id, record]));
-  const mriRecords = [...mriById.values()].sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
 
   const canOperate = profile.role === 'operator';
   const canDispatch = profile.role === 'supervisor' || profile.role === 'admin';
@@ -165,7 +165,7 @@ function Workspace({ profile, onSignOut, sessionError }: {
     synced ? (pending ? 'Connected' : 'Connected · synced') : cached ? 'Cached data · waiting for Firestore' : 'Connecting to Firestore…';
 
   function selectView(next: string) {
-    if (next === 'supervisor' && !canDispatch) return;
+    if ((next === 'supervisor' || next === 'retest') && !canDispatch) return;
     if (next === 'qamaster' && !canManageTemplates) return;
     setView(next);
   }
@@ -248,22 +248,22 @@ function Workspace({ profile, onSignOut, sessionError }: {
         {view === 'pipeline' && <JoPipelineView jobOrders={jobOrders} onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
-        {view === 'glt' && <GltGateView jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
+        {view === 'glt' && <GltGateView uid={uid} jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
           onOpenNewJo={openReceiving} selectedJoForGlt={gltOrder} onSelectJoForGlt={setGltOrder} />}
-        {view === 'performance' && <PerformanceAreaView key={currentStation.code} jobOrders={jobOrders}
+        {view === 'performance' && <PerformanceAreaView uid={uid} key={currentStation.code} jobOrders={jobOrders}
           workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
           canSubmit={canOperate} selectedJoForPerf={perfOrder} onSelectJoForPerf={setPerfOrder} />}
         {view === 'supervisor' && canDispatch && <SupervisorDispatchView jobOrders={jobOrders} workstations={workstations} />}
-        {view === 'mri' && <MriDefectView mriRecords={mriRecords} jobOrders={jobOrders} canResolve={canDispatch} />}
+        {view === 'retest' && canDispatch && <RetestReview jobs={jobOrders.filter((job) => ['Retest Review', 'MRI Review'].includes(job.status))} />}
         {view === 'qamaster' && canManageTemplates && <QaMasterView templates={templates} />}
       </main>
       <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-600">
-        DynoDyn Lite V1 · Live queues and up to {recentHistoryLimit} recent completed orders and resolved MRI records
+        DynoDyn Lite V1 · Live queues and up to {recentHistoryLimit} recent completed orders
       </footer>
       <StationHubModal isOpen={stationHub} onClose={() => setStationHub(false)} stations={availableStations}
         currentStation={currentStation} onSelectStation={selectStation} />
       <NewJoModal isOpen={newJo} onClose={() => setNewJo(false)} />
-      {historyOrder && <OrderHistory key={historyOrder.id} job={historyOrder} onClose={() => setHistoryOrder(null)} />}
+      {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>
   );
 }

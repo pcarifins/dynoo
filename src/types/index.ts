@@ -1,6 +1,8 @@
+import type { Timestamp } from 'firebase/firestore';
+
 export type ComponentGroup = 'Engine' | 'Power Train';
 
-export type JobOrderStatus = 'In GLT' | 'In Performance' | 'Done' | 'MRI Review';
+export type JobOrderStatus = 'In GLT' | 'In Performance' | 'Done' | 'MRI Review' | 'Retest Review';
 
 export type GateResult = 'Pending' | 'GOOD' | 'NG';
 
@@ -15,7 +17,31 @@ export interface StaffProfile {
 
 export type PriorityLevel = 'Normal' | 'Urgent';
 
+export interface RetestAuthorization {
+  previousAttemptId: string;
+  previousFinishedAt: Timestamp | null;
+  authorizedAt: Timestamp;
+  authorizedByUid: string;
+  authorizedBy: string;
+  correctiveAction: string;
+}
+
+export interface ActiveTest {
+  testType: 'GLT' | 'Performance';
+  startedAt: Timestamp | null;
+  operatorUid: string;
+  stationCode: string;
+}
+
 export interface JobOrder {
+  receivedAt?: Timestamp;
+  gltGoodAt?: Timestamp;
+  finalGoodAt?: Timestamp;
+  firstGltStartedAt?: Timestamp | null;
+  firstPerformanceStartedAt?: Timestamp | null;
+  activeTest?: ActiveTest | null;
+  retest?: RetestAuthorization | null;
+  pendingTiming?: boolean;
   id: string; // e.g. "2410007251"
   joNumber: string;
   group: ComponentGroup;
@@ -84,6 +110,9 @@ export interface TestMeasurementRecord {
 }
 
 export interface TestingAttempt {
+  startedAt?: Timestamp;
+  finishedAt?: Timestamp;
+  retest?: RetestAuthorization | null;
   id: string;
   joId: string;
   joNumber: string;

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { formatFirestoreTimestamp, subscribeOrderAttempts } from '../services/db';
+import { durationBetween, formatDuration } from '../services/leadTime';
+import { LiveElapsed } from './ProcessTiming';
 import type { JobOrder, TestingAttempt } from '../types';
 
 export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => void }) {
@@ -29,6 +31,16 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
           </div>
           <button type="button" className="rounded-md border border-slate-300 px-2 py-1 text-sm" onClick={onClose}>Close</button>
         </header>
+        <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-sm">
+          <div><dt>Received · WITA</dt><dd>{formatFirestoreTimestamp(job.receivedAt)}</dd></div>
+          <div><dt>{job.status === 'Done' ? 'Total Lead Time' : 'Current aging'}</dt><dd>{job.status === 'Done'
+            ? formatDuration(durationBetween(job.receivedAt, job.finalGoodAt))
+            : <LiveElapsed since={job.receivedAt} pending={job.pendingTiming} />}</dd></div>
+          <div><dt>GLT waiting</dt><dd>{formatDuration(durationBetween(job.receivedAt, job.firstGltStartedAt))}</dd></div>
+          <div><dt>Testing waiting</dt><dd>{formatDuration(durationBetween(job.gltGoodAt, job.firstPerformanceStartedAt))}</dd></div>
+          {job.finalGoodAt && <div><dt>Final GOOD · WITA</dt><dd>{formatFirestoreTimestamp(job.finalGoodAt)}</dd></div>}
+          {job.retest && <div><dt>Retest authorized · WITA</dt><dd>{formatFirestoreTimestamp(job.retest.authorizedAt)}</dd></div>}
+        </dl>
         {job.status === 'Done' && <p className="text-sm text-slate-600">Certificate issuance is disabled until Phase 5.</p>}
         {loading && <p role="status" className="text-sm">Loading test attempts…</p>}
         {cached && !error && <p role="status" className="text-sm">Cached history · waiting for Firestore</p>}
@@ -42,6 +54,14 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
             </summary>
             <p className="my-2 text-slate-600">{attempt.operator} · {attempt.stationName}</p>
             {attempt.templateVersion && <p className="mb-2 text-slate-600">Template version {attempt.templateVersion}</p>}
+            <p className="my-2">{attempt.retest ? 'Retest process' : 'First-pass process'} · {formatDuration(durationBetween(attempt.startedAt, attempt.finishedAt))}</p>
+            <p>Start · {formatFirestoreTimestamp(attempt.startedAt)} WITA</p>
+            <p>Finish · {formatFirestoreTimestamp(attempt.finishedAt)} WITA</p>
+            {attempt.retest && <div className="my-2">
+              <p>Retest waiting · {formatDuration(durationBetween(attempt.retest.previousFinishedAt, attempt.startedAt))}</p>
+              <p>Authorized by {attempt.retest.authorizedBy} · {formatFirestoreTimestamp(attempt.retest.authorizedAt)} WITA</p>
+              <p>Corrective action · {attempt.retest.correctiveAction}</p>
+            </div>}
             <dl className="space-y-1">
               {Object.entries(attempt.measurements ?? {}).map(([key, measure]) => (
                 <div className="flex justify-between gap-3" key={key}>
