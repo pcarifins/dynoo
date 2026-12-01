@@ -1,386 +1,237 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { getFirebase } from '../services/firebase';
+import { calculateKpis, witaDay, witaRange, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
+import { emptyKpiFeed, loadAttemptOrders, subscribeKpiFeeds } from '../services/kpiFeeds';
+import { formatDuration } from '../services/leadTime';
+import type { JobOrder, Workstation } from '../types';
 import { useServerNow } from './ProcessTiming';
-import { durationBetween, formatDuration } from '../services/leadTime';
-import React, { useState } from 'react';
-import { 
-  Zap, 
-  Clock, 
-  ChevronRight, 
-  ShieldCheck, 
-  Gauge, 
-  Activity, 
-  Layers 
-} from 'lucide-react';
-import { JobOrder, Workstation } from '../types';
-import { calculateAging } from '../services/db';
 
-interface DashboardViewProps {
-  jobOrders: JobOrder[];
-  workstations: Workstation[];
-  onNavigateToGlt: () => void;
-  onNavigateToPerf: () => void;
-  onOpenNewJo: () => void;
-  onNavigateToCapacity?: () => void;
+const input = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm';
+const panel = 'space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5';
+const durations = {
+  aging: 'Active aging', gltWait: 'GLT waiting', gltRun: 'GLT first-pass process',
+  performanceWait: 'Performance waiting', performanceRun: 'Performance first-pass process',
+  retestWait: 'Retest waiting', retestRun: 'Retest process', total: 'Completed Lead Time',
+} as const;
+const rate = (n: number, d: number) => d ? `${(100 * n / d).toFixed(1)}% (${n}/${d})` : 'Unavailable';
+
+function Table({ columns, children }: { columns: string[]; children: ReactNode }) {
+  return <div tabIndex={0} className="overflow-x-auto">
+    <table className="w-full text-left text-sm">
+      <thead className="bg-slate-50 text-slate-700"><tr>{columns.map((column) =>
+        <th key={column} scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">{column}</th>)}</tr></thead>
+      <tbody className="divide-y divide-slate-100">{children}</tbody>
+    </table>
+  </div>;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({
-  jobOrders,
-  workstations,
-  onNavigateToGlt,
-  onNavigateToPerf,
-  onOpenNewJo,
-  onNavigateToCapacity,
-}) => {
-  const [productFilter, setProductFilter] = useState<'All' | 'Engine' | 'Power Train'>('All');
-  const [timeFilter, setTimeFilter] = useState<'Month' | 'Year' | 'All'>('Month');
+function Row({ cells }: { cells: ReactNode[] }) {
+  return <tr>{cells.map((cell, index) => <td key={index} className="px-3 py-2 align-top">{cell}</td>)}</tr>;
+}
 
-  const filteredJobs = jobOrders.filter((jo) => {
-    if (productFilter === 'All') return true;
-    return jo.group === productFilter;
-  });
+function Selector({ label, items, value, choose }: {
+  label: string; items: string[]; value: string; choose: (value: string) => void;
+}) {
+  return <label className="block text-sm font-medium">{label}
+    <select className={input} value={value} onChange={(event) => choose(event.target.value)}>
+      <option value="">All</option>
+      {items.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  </label>;
+}
 
-  const serverNow = useServerNow();
-  const period = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Makassar', year: 'numeric', ...(timeFilter === 'Month' ? { month: '2-digit' } : {}),
-  });
-  const currentPeriod = serverNow === undefined ? undefined : period.format(serverNow);
-  const inPeriod = (event?: number) => event !== undefined &&
-    (timeFilter === 'All' || (currentPeriod !== undefined && currentPeriod === period.format(event)));
-  const finishGltCount = filteredJobs.filter((job) => !job.pendingTiming && inPeriod(job.gltGoodAt?.toMillis())).length;
-  const finishPerfCount = filteredJobs.filter((job) => !job.pendingTiming && inPeriod(job.finalGoodAt?.toMillis())).length;
-  const activeWipCount = filteredJobs.filter((j) => j.status !== 'Done').length;
-  const urgentJobs = filteredJobs.filter((j) => j.priority === 'Urgent' && j.status !== 'Done');
+export function DashboardView(props: {
+  activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
+  onNavigateToGlt: () => void; onNavigateToPerf: () => void; onOpenNewJo?: () => void; onNavigateToCapacity: () => void;
+}) {
+  const [from, setFrom] = useState(() => witaDay(Date.now() - 6 * 86400000));
+  const [through, setThrough] = useState(() => witaDay(Date.now()));
+  const [range, setRange] = useState(() => witaRange(from, through));
+  const [grain, setGrain] = useState<Grain>('day');
+  const [dimension, setDimension] = useState<Dimension>('group');
+  const [filters, setFilters] = useState<Filters>({ group: '', product: '', model: '' });
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
 
-  const gltQueue = filteredJobs.filter((j) => j.status === 'In GLT');
-  const perfQueue = filteredJobs.filter((j) => j.status === 'In Performance');
-
-  const leadTimes = filteredJobs.filter((job) => job.status === 'Done' && !job.pendingTiming && inPeriod(job.finalGoodAt?.toMillis()))
-    .map((job) => durationBetween(job.receivedAt, job.finalGoodAt)).filter((duration) => duration !== undefined);
-  const ages = filteredJobs.filter((job) => job.status !== 'Done' && job.receivedAt && !job.pendingTiming)
-    .map((job) => serverNow === undefined ? undefined : Math.max(0, serverNow - job.receivedAt!.toMillis()))
-    .filter((age) => age !== undefined);
-  const average = (values: number[]) => formatDuration(values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : undefined);
-
-  return (
-    <div className="space-y-6">
-      
-      {/* Page Title & Filter Bar (Matches Screenshot 19 & 37) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Real-time Operations
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full">
-              Supervisor View
-            </span>
-          </div>
-          <p className="text-sm text-slate-500 mt-1">
-            Real-time overview of GLT, Performance Testing, Lead time & Aging.
-          </p>
-        </div>
-
-        {/* Filter Controls Row */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Time Filter */}
-          <div className="flex items-center p-0.5 bg-slate-100 rounded-full text-xs font-medium">
-            <button
-              onClick={() => setTimeFilter('Month')}
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                timeFilter === 'Month' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              This Month
-            </button>
-            <button
-              onClick={() => setTimeFilter('Year')}
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                timeFilter === 'Year' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              This Year
-            </button>
-            <button
-              onClick={() => setTimeFilter('All')}
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                timeFilter === 'All' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              All Time
-            </button>
-          </div>
-
-          {/* Product Filter */}
-          <div className="flex items-center p-0.5 bg-slate-100 rounded-full text-xs font-medium">
-            <button
-              onClick={() => setProductFilter('All')}
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                productFilter === 'All' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              All
-            </button>
-            <button
-              onClick={() => setProductFilter('Engine')}
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                productFilter === 'Engine' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Engine
-            </button>
-            <button
-              onClick={() => setProductFilter('Power Train')}
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                productFilter === 'Power Train' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Power Train
-            </button>
-          </div>
-        </div>
+  return <div className="space-y-4">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div><h1 className="text-2xl font-bold">Real-time Operations</h1>
+        <p className="text-sm text-slate-600">Active operations and selected period reporting · Asia/Makassar (WITA)</p></div>
+      <nav aria-label="Operations" className="flex flex-wrap gap-2 text-sm">
+        {[[props.onOpenNewJo, 'Receive JO'], [props.onNavigateToGlt, 'GLT queue'],
+          [props.onNavigateToPerf, 'Performance queue'], [props.onNavigateToCapacity, 'Workstations']].map(([action, label]) =>
+          action && <button type="button" key={label as string} className="rounded-lg border bg-white px-3 py-2"
+            onClick={action as () => void}>{label as string}</button>)}
+      </nav>
+    </header>
+    <form className={panel} onSubmit={(event) => {
+      event.preventDefault();
+      try { setRange(witaRange(from, through)); setError(''); }
+      catch (cause) { setError((cause as Error).message); }
+    }}>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <label className="text-sm font-medium">From (WITA)<input className={input} type="date" value={from}
+          required onChange={(event) => setFrom(event.target.value)} /></label>
+        <label className="text-sm font-medium">Through (WITA)<input className={input} type="date" value={through}
+          required onChange={(event) => setThrough(event.target.value)} /></label>
+        <label className="text-sm font-medium">Trend period<select className={input} value={grain}
+          onChange={(event) => setGrain(event.target.value as Grain)}>
+          <option value="day">Day</option><option value="week">Week (Monday)</option><option value="month">Month</option>
+        </select></label>
+        <label className="text-sm font-medium">Trend breakdown<select className={input} value={dimension}
+          onChange={(event) => setDimension(event.target.value as Dimension)}>
+          <option value="group">Component group</option><option value="product">Product</option>
+          <option value="model">Model</option><option value="station">Workstation</option>
+        </select></label>
+        <button type="submit" className="self-end rounded-lg bg-slate-900 p-2 text-sm font-semibold text-white">Apply date range</button>
       </div>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    </form>
+    <Analytics key={`${range.fromMs}:${range.toMs}:${retry}`} {...props} range={range} grain={grain} dimension={dimension}
+      filters={filters} setFilters={setFilters} retry={() => setRetry((value) => value + 1)} />
+  </div>;
+}
 
-      {/* Urgent Warning Banner (Matches Screenshot 19) */}
-      {urgentJobs.length > 0 && (
-        <div className="bg-[#FFF8E6] border border-[#FDE68A] rounded-2xl p-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-[#F59E0B] text-white flex items-center justify-center shrink-0">
-              <Zap className="w-4 h-4 fill-white" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                {urgentJobs.length} Urgent Priority Tasks in Performance Gate
-              </h2>
-              <p className="text-xs text-amber-900/80">
-                Immediate testing required to meet delivery SLA.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onNavigateToPerf}
-            className="px-4 py-2 bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
-          >
-            <span>Open Queue</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+function Analytics({ activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry }: {
+  activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
+  range: Range; grain: Grain; dimension: Dimension; filters: Filters; setFilters: (filters: Filters) => void; retry: () => void;
+}) {
+  const { db } = getFirebase();
+  const [feed, setFeed] = useState(emptyKpiFeed);
+  const [related, setRelated] = useState<Record<string, JobOrder | null>>({});
+  const [joinError, setJoinError] = useState('');
+  const [trendPage, setTrendPage] = useState(0);
+  const [agingPage, setAgingPage] = useState(0);
+  const now = useServerNow();
+  useEffect(() => subscribeKpiFeeds(db, range, setFeed), [db, range]);
 
-      {/* 4 Primary KPI Summary Cards (Matches Screenshot 19) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* Card 1: Finish GLT Qty */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Finish GLT Qty</span>
-            <span className="text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200/60 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3 text-sky-600" />
-              <span>Gate 1</span>
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
-            <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {!currentPeriod && timeFilter !== 'All' ? '—' : finishGltCount}
-            </span>
-            <span className="text-xs text-slate-500">units</span>
-          </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-            <span>In the loaded orders</span>
-          </div>
-        </div>
+  const known = new Set([...activeOrders, ...feed.data.received, ...feed.data.completed].map((job) => job.id));
+  const missing = [...new Set(feed.data.attempts.map((attempt) => attempt.joId))]
+    .filter((id) => !known.has(id) && !(id in related)).sort().join('\n');
+  useEffect(() => {
+    if (!missing || feed.loading || feed.cached || feed.error) return;
+    let alive = true;
+    setJoinError('');
+    const ids = missing.split('\n');
+    loadAttemptOrders(db, ids).then((jobs) => {
+      if (!alive) return;
+      const byId = new Map(jobs.map((job) => [job.id, job]));
+      setRelated((old) => ({ ...old, ...Object.fromEntries(ids.map((id) => [id, byId.get(id) ?? null])) }));
+    }, (error) => { if (alive) setJoinError(error.message); });
+    return () => { alive = false; };
+  }, [db, missing, feed.loading, feed.cached, feed.error]);
 
-        {/* Card 2: Finish Dyno / Test Bench */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Finish Dyno / Test Bench</span>
-            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <Gauge className="w-3 h-3 text-emerald-600" />
-              <span>Gate 2</span>
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
-            <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {!currentPeriod && timeFilter !== 'All' ? '—' : finishPerfCount}
-            </span>
-            <span className="text-xs text-slate-500">passed</span>
-          </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>Passed Final Performance Test</span>
-          </div>
-        </div>
+  const data = useMemo(() => calculateKpis({ ...feed.data, active: activeOrders, stations: workstations,
+    related: Object.values(related).filter((job): job is JobOrder => !!job), range, now, filters, grain, dimension }),
+    [feed.data, activeOrders, workstations, related, range, now, filters, grain, dimension]);
+  const periodReady = !feed.loading && !feed.error;
+  const partial = feed.truncated.length > 0 || !!missing;
+  const dates = `${witaDay(range.fromMs)} to ${witaDay(range.toMs - 1)} WITA`;
+  const display = (value: number) => periodReady ? value : '—';
+  const pageSize = 20;
+  const safeTrendPage = Math.min(trendPage, Math.max(0, Math.ceil(data.trends.length / pageSize) - 1));
+  const safeAgingPage = Math.min(agingPage, Math.max(0, Math.ceil(data.activeAging.length / pageSize) - 1));
+  function pages(page: number, total: number, setPage: (page: number) => void) {
+    if (total <= pageSize) return;
+    return <div className="flex items-center gap-3 text-sm">
+      <button className="rounded border px-2 py-1 disabled:opacity-50" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+      <span>{page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} of {total}</span>
+      <button className="rounded border px-2 py-1 disabled:opacity-50" disabled={(page + 1) * pageSize >= total} onClick={() => setPage(page + 1)}>Next</button>
+    </div>;
+  }
 
-        {/* Card 3: Leadtime Average */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Leadtime Average</span>
-            <span className="text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200/60 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <Clock className="w-3 h-3 text-purple-600" />
-              <span>Cycle</span>
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
-            <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {average(leadTimes)}
-            </span>
-          </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-            <span>Receipt to final GOOD · completed orders with confirmed timestamps</span>
-          </div>
-        </div>
-
-        {/* Card 4: Current Aging */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Current Aging</span>
-            <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/60 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <Clock className="w-3 h-3 text-amber-600" />
-              <span>WIP</span>
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
-            <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {average(ages)}
-            </span>
-          </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            <span>{activeWipCount} Units Active in Process</span>
-          </div>
-        </div>
-
+  return <div className="space-y-4">
+    <section className={panel} aria-label="Data coverage and freshness">
+      <p role="status" className="text-sm font-semibold">
+        {dates} · {feed.loading ? 'Loading report' : feed.error ? 'Report unavailable' : feed.pending ? 'Writes pending confirmation' :
+          feed.cached || !synced ? 'Cached or awaiting synchronization' : 'Firestore synchronized'}
+      </p>
+      {feed.freshness !== undefined && <p className="text-xs text-slate-600">Oldest last-confirmed report snapshot · {
+        new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Makassar' }).format(feed.freshness)
+      } WITA (client observation time)</p>}
+      {(feed.error || joinError) && <p role="alert" className="text-sm text-red-700">{feed.error || `Order details unavailable. ${joinError}`}
+        <button type="button" className="ml-2 underline" onClick={retry}>Retry reporting</button></p>}
+      {feed.truncated.length > 0 && <p role="status" className="text-sm font-semibold text-amber-900">
+        Partial report · {feed.truncated.join(', ')} reached the query limit. Narrow the date range for complete results.</p>}
+      {!!missing && periodReady && !joinError && <p className="text-sm text-slate-600">Loading related order dimensions…</p>}
+      {now === undefined && <p className="text-xs text-slate-600">Waiting for server clock calibration. Live ages and calendar occupancy are unavailable.</p>}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Selector label="Component group" items={data.dimensions.groups} value={filters.group} choose={(group) => setFilters({ ...filters, group })} />
+        <Selector label="Product" items={data.dimensions.products} value={filters.product} choose={(product) => setFilters({ ...filters, product })} />
+        <Selector label="Model" items={data.dimensions.models} value={filters.model} choose={(model) => setFilters({ ...filters, model })} />
       </div>
+    </section>
 
-      {/* Split Queues (Matches Screenshot 19) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* Next in GLT Queue */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-sky-500" />
-              <h2 className="text-sm font-bold text-slate-900">Next in GLT Queue</h2>
-              <span className="text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.2">
-                {gltQueue.length}
-              </span>
-            </div>
-            <button
-              onClick={onNavigateToGlt}
-              className="text-xs font-semibold text-slate-500 hover:text-slate-900 flex items-center gap-0.5"
-            >
-              <span>View All</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
+    <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      {[
+        ['Received in period', display(data.received)], ['Active now', activeReady ? data.active : '—'],
+        ['Completed GOOD in period', display(data.completed)], ['JO with NG in period', display(data.ngOrders)],
+        ['Awaiting retest now', activeReady ? data.awaitingRetest : '—'],
+      ].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-4">
+        <dt className="text-sm text-slate-600">{label}</dt><dd className="mt-1 text-2xl font-bold tabular-nums">{value}</dd>
+      </div>)}
+    </dl>
 
-          <div className="space-y-3">
-            {gltQueue.slice(0, 3).map((job, idx) => (
-              <div
-                key={job.id}
-                className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 hover:bg-slate-100/60 transition-colors flex items-center justify-between"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-bold text-slate-400 font-mono">
-                    #{idx + 1}
-                  </span>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs font-mono text-slate-900">{job.joNumber}</span>
-                      <span className="text-xs text-slate-600">{job.model}</span>
-                      <span className="text-[11px] text-slate-500">{job.group}</span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      Assembler: <span className="font-semibold text-slate-800">{job.assembler}</span>
-                    </div>
-                  </div>
-                </div>
+    <section className={panel}>
+      <h2 className="font-bold">Lead Time and quality</h2>
+      <p className="text-sm text-slate-600">Historical averages use recorded timestamp pairs. Active aging uses the server-aligned clock estimate.</p>
+      <Table columns={['Metric', 'Average', 'Known / eligible']}>
+        {Object.entries(durations).map(([key, title]) => {
+          const value = data.durations[key as keyof typeof durations];
+          const ready = key === 'aging' ? activeReady : periodReady;
+          return <Row key={key} cells={[title, ready ? formatDuration(value.average) : '—', ready ? `${value.known} / ${value.total}` : '—']} />;
+        })}
+      </Table>
+      <dl className="grid gap-3 text-sm sm:grid-cols-3">
+        <div><dt className="font-semibold">First-pass GLT GOOD</dt>
+          <dd>{periodReady ? rate(data.firstGltPass.numerator, data.firstGltPass.denominator) : '—'}</dd></div>
+        <div><dt className="font-semibold">First-pass Performance GOOD</dt>
+          <dd>{periodReady ? rate(data.firstPass.numerator, data.firstPass.denominator) : '—'}</dd></div>
+        <div><dt className="font-semibold">Retest rate · distinct orders</dt>
+          <dd>{periodReady ? rate(data.retestRate.numerator, data.retestRate.denominator) : '—'}</dd></div>
+      </dl>
+      <p className="text-xs text-slate-600">Undated legacy records cannot be placed in a WITA reporting period. {
+        periodReady ? `${data.duplicateSequences} conflicting attempt sequences excluded · ${data.orphanAttempts} attempts with unknown order details · ${data.undatedCompletedReceipts} received orders marked done without a valid finish.` : ''
+      }</p>
+    </section>
 
-                <div className="text-right">
-                  <div className="text-xs font-medium text-slate-700 flex items-center justify-end gap-1">
-                    <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{calculateAging(job.receivedAt, serverNow).text}</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400">Waiting in queue</div>
-                </div>
-              </div>
-            ))}
+    <section className={panel}>
+      <h2 className="font-bold">Workstation queue and throughput</h2>
+      <p className="text-sm text-slate-600">{activeReady ? `${data.unstartedGlt} waiting at GLT · ${data.unassignedPerformance} unassigned in Performance.` : 'Loading active queues.'} GLT waiting orders remain in a shared queue. {activeReady && data.missingActiveStarts > 0 && `${data.missingActiveStarts} active runs lack a confirmed start.`}</p>
+      <Table columns={['Station', 'Assigned queue now', 'Running now', 'Finished in period', 'Timed finishes', 'Observed calendar occupancy estimate']}>
+        {data.stations.map((station) => <Row key={station.code} cells={[station.name, activeReady ? station.queued : '—',
+          activeReady ? station.running : '—', display(station.finished), display(station.timedFinishes),
+          !periodReady || !activeReady || station.calendarShare === undefined ? 'Unavailable' : `${(station.calendarShare * 100).toFixed(1)}%`]} />)}
+      </Table>
+      <p className="text-xs text-slate-600">Occupancy uses observed run intervals divided by elapsed calendar time. {
+        partial ? 'The displayed estimate uses partial data. ' : ''
+      }Operating hours and unrecorded runs are outside this calculation.</p>
+    </section>
 
-            {gltQueue.length === 0 && (
-              <div className="py-8 text-center text-xs text-slate-400">
-                GLT queue is currently empty.
-              </div>
-            )}
-          </div>
-        </div>
+    <section className={panel}>
+      <h2 className="font-bold">Trends</h2>
+      {periodReady && !data.trends.length && <p className="text-sm text-slate-600">No timestamped activity matches the filters.</p>}
+      {periodReady && !!data.trends.length && <>
+        <Table columns={['Period (WITA)', 'Breakdown', 'Received', 'Completed GOOD', 'Finished attempts', 'NG attempts', 'Avg total Lead Time', 'Avg attempt process']}>
+          {data.trends.slice(safeTrendPage * pageSize, (safeTrendPage + 1) * pageSize).map((row) =>
+            <Row key={JSON.stringify([row.period, row.series])} cells={[row.period, row.series, row.received, row.completed, row.attempts, row.ng,
+              formatDuration(row.leadN ? row.leadMs / row.leadN : undefined), formatDuration(row.processN ? row.processMs / row.processN : undefined)]} />)}
+        </Table>
+        {pages(safeTrendPage, data.trends.length, setTrendPage)}
+      </>}
+    </section>
 
-        {/* Next in Performance Queue */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <h2 className="text-sm font-bold text-slate-900">Next in Performance Queue</h2>
-              <span className="text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.2">
-                {perfQueue.length}
-              </span>
-            </div>
-            <button
-              onClick={onNavigateToPerf}
-              className="text-xs font-semibold text-slate-500 hover:text-slate-900 flex items-center gap-0.5"
-            >
-              <span>View All</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            {perfQueue.slice(0, 3).map((job, idx) => (
-              <div
-                key={job.id}
-                className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 hover:bg-slate-100/60 transition-colors flex items-center justify-between"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-bold text-slate-400 font-mono">
-                    #{idx + 1}
-                  </span>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs font-mono text-slate-900">{job.joNumber}</span>
-                      {job.priority === 'Urgent' && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.2 bg-[#F59E0B] text-white rounded flex items-center gap-0.5">
-                          <Zap className="w-2.5 h-2.5 fill-white" />
-                          <span>Urgent</span>
-                        </span>
-                      )}
-                      <span className="text-xs text-slate-600">{job.model} - {job.componentName}</span>
-                      <span className="text-[11px] text-slate-500">{job.group}</span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      Line: <span className="font-semibold text-slate-800">{job.assignedStation || 'Unassigned'}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <div className="text-xs font-medium text-slate-700 flex items-center justify-end gap-1">
-                    <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{calculateAging(job.gltGoodAt, serverNow).text}</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400">GLT Finished</div>
-                </div>
-              </div>
-            ))}
-
-            {perfQueue.length === 0 && (
-              <div className="py-8 text-center text-xs text-slate-400">
-                Performance queue is currently empty.
-              </div>
-            )}
-          </div>
-        </div>
-
-      </div>
-
-    </div>
-  );
-};
+    <section className={panel}>
+      <h2 className="font-bold">Active JO aging</h2>
+      {activeReady && !data.activeAging.length && <p className="text-sm text-slate-600">No active orders match the filters.</p>}
+      {activeReady && !!data.activeAging.length && <>
+        <Table columns={['Job order', 'Component', 'Model', 'Stage', 'Age since receipt']}>
+          {data.activeAging.slice(safeAgingPage * pageSize, (safeAgingPage + 1) * pageSize).map(({ job, age }) =>
+            <Row key={job.id} cells={[job.joNumber, job.componentName, job.model, job.status === 'MRI Review' ? 'Retest Review' : job.status,
+              formatDuration(age)]} />)}
+        </Table>
+        {pages(safeAgingPage, data.activeAging.length, setAgingPage)}
+      </>}
+    </section>
+  </div>;
+}

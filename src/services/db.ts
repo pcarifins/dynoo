@@ -1,5 +1,6 @@
+import { operationalSlices } from './operationalQueries';
 import {
-  collection, doc, getDocFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
+  collection, doc, documentId, getDocFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
   type DocumentData, type Firestore, type Query, type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import type { ChecksheetTemplate, JobOrder, TestingAttempt, Workstation } from '../types';
@@ -34,7 +35,7 @@ function entity<T>(snap: QueryDocumentSnapshot<DocumentData>): T {
   return { ...snap.data(), id: snap.id } as T;
 }
 
-function readJob(id: string, data: DocumentData): JobOrder {
+export function readJob(id: string, data: DocumentData): JobOrder {
   return {
     ...data,
     id,
@@ -81,9 +82,28 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
   }
 
   const job = (row: QueryDocumentSnapshot) => ({ ...readJob(row.id, row.data()), pendingTiming: row.metadata.hasPendingWrites });
+  const completedParts = operationalSlices(jobs, documentId(), [
+    where('status', '==', 'Done'), orderBy('completedAt', 'desc'), orderBy(documentId(), 'desc'), limit(recentHistoryLimit),
+  ]);
+  const completed = new Map<number, Extract<FeedEvent, { feed: 'completedOrders' }>>();
+  let completedError = false;
+  const subscribeCompleted = completedParts.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
+    completed.set(index, { feed: 'completedOrders', rows: snapshot.docs.map(job),
+      fromCache: snapshot.metadata.fromCache, pending: snapshot.metadata.hasPendingWrites });
+    if (completedError || completed.size !== completedParts.length) return;
+    const values = [...completed.values()];
+    const rows = values.flatMap((value) => value.rows)
+      .sort((a, b) => (Date.parse(b.completedAt ?? '') || 0) - (Date.parse(a.completedAt ?? '') || 0))
+      .slice(0, recentHistoryLimit);
+    onEvent({ feed: 'completedOrders', rows, fromCache: values.some((value) => value.fromCache),
+      pending: values.some((value) => value.pending) });
+  }, (error) => {
+    completedError = true;
+    onEvent({ feed: 'completedOrders', error: error.message });
+  }));
   const subscriptions = [
+    ...subscribeCompleted,
     listen('activeOrders', query(jobs, where('status', 'in', ['In GLT', 'In Performance', 'MRI Review', 'Retest Review'])), job),
-    listen('completedOrders', query(jobs, where('status', '==', 'Done'), orderBy('completedAt', 'desc'), limit(recentHistoryLimit)), job),
     listen('workstations', collection(db, 'workstations'), entity<Workstation>),
     listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>),
   ];

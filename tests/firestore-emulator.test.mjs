@@ -451,6 +451,33 @@ test('isolated UAT actors run two real workflows and cannot access operational o
   assert.equal(admin.auth.currentUser.uid, admin.uid);
 }, 30000);
 
+test('different authenticated clients observe received JO and test finishes in live KPI feeds', async () => {
+  const { subscribeKpiFeeds } = await import('../src/services/kpiFeeds.ts');
+  const { witaDay, witaRange } = await import('../src/services/kpi.ts');
+  const day = witaDay(Date.now());
+  const id = idFor('KPI-LIVE');
+  let stop;
+  let last;
+  let listener;
+  const observe = (predicate) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('realtime report did not converge')), 8000);
+    listener = (feed) => {
+      if (feed?.error) { clearTimeout(timer); reject(new Error(feed.error)); }
+      else if (feed && !feed.cached && !feed.loading && predicate(feed.data)) { clearTimeout(timer); resolve(); }
+    };
+    listener(last);
+  });
+  try {
+    stop = subscribeKpiFeeds(supervisor.db, witaRange(day, day), (feed) => { last = feed; listener?.(feed); });
+    await observe(() => true);
+    await operator.workflow.createJobOrder(registration(id));
+    await observe((data) => data.received.some((order) => order.id === id));
+    await startGlt(id, 0);
+    await operator.workflow.submitGltInspection(glt(id, 1));
+    await observe((data) => data.attempts.some((attempt) => attempt.joId === id && attempt.finishedAt instanceof Timestamp));
+  } finally { stop?.(); }
+}, 20000);
+
 test('published digital revisions pin active runs and both UAT tracks use approved sheets', async () => {
   const { importReference, saveDraft } = await import('../src/services/catalog.ts');
   const { publishSheet, bindingId } = await import('../src/services/checksheets.ts');
@@ -526,3 +553,47 @@ test('published digital revisions pin active runs and both UAT tracks use approv
   assert.deepEqual(results.filter((row) => row.outcome === 'FAIL'), []);
   assert.equal(results.length, 28);
 }, 60000);
+
+test('report listeners exclude UAT before query caps and signal truncated operational history', async () => {
+  const { subscribeKpiFeeds, kpiPageSize, loadAttemptOrders } = await import('../src/services/kpiFeeds.ts');
+  const { witaRange } = await import('../src/services/kpi.ts');
+  const range = witaRange('2025-02-02', '2025-02-02');
+  const stamp = (ms) => ({ timestampValue: new Date(range.fromMs + ms).toISOString() });
+  const prefix = `projects/${projectId}/databases/(default)/documents`;
+  const writes = [];
+  const add = (collectionName, id, fields) => writes.push({ update: { name: `${prefix}/${collectionName}/${id}`, fields } });
+  for (let i = 0; i < kpiPageSize + 20; i++) {
+    const id = `UAT-HISTORY-${i}`;
+    add('jobOrders', id, { receiveDate: stamp(60000 + i), completedAt: stamp(90000 + i), status: { stringValue: 'Done' } });
+    add('testingAttempts', `UAT-REPORT-ATTEMPT-${i}`, { joId: { stringValue: id }, finishedAt: stamp(90000 + i) });
+  }
+  for (let i = 0; i < kpiPageSize + 3; i++) {
+    const id = `AAAA-REPORT-${i}`;
+    add('jobOrders', id, { receiveDate: stamp(i), completedAt: stamp(50000 + i), status: { stringValue: 'Done' } });
+    add('testingAttempts', `GENERIC-DOC-ID-${i}`, { joId: { stringValue: id }, finishedAt: stamp(50000 + i) });
+  }
+  add('jobOrders', 'ZZZZ-REPORT', { receiveDate: stamp(10), completedAt: stamp(12), status: { stringValue: 'Done' } });
+  const response = await fetch(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents:commit`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
+    body: JSON.stringify({ writes }),
+  });
+  assert.ok(response.ok, await response.text());
+  let stop;
+  try {
+    const result = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('report listeners timed out')), 10000);
+      stop = subscribeKpiFeeds(admin.db, range, (feed) => {
+        if (feed.error) { clearTimeout(timer); reject(new Error(feed.error)); }
+        else if (!feed.loading && !feed.cached) { clearTimeout(timer); resolve(feed); }
+      });
+    });
+    assert.deepEqual(result.truncated.sort(), ['attempts', 'completed', 'received']);
+    assert.equal(result.data.received.length, kpiPageSize + 1);
+    assert.equal(result.data.completed.length, kpiPageSize + 1);
+    assert.equal(result.data.attempts.length, kpiPageSize);
+    assert.ok(result.data.completed.some((order) => order.id === 'ZZZZ-REPORT'));
+    assert.ok(result.data.attempts.every((entry) => !entry.joId.startsWith('UAT-')));
+    const joined = await loadAttemptOrders(admin.db, [...result.data.attempts.map((entry) => entry.joId), 'UAT-HISTORY-0']);
+    assert.equal(joined.length, kpiPageSize);
+  } finally { stop?.(); }
+}, 20000);

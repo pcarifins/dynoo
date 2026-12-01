@@ -211,10 +211,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               </span>
             </button>
 
-            {/* Middle Nav Tabs (Contextual to Station) */}
-            <nav className="hidden md:flex items-center">
-              {renderNavTabs()}
-            </nav>
           </div>
 
           {/* ZONE 3: Right Controls (Capacity + Bell + Station Switcher) */}
@@ -257,6 +253,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
         </div>
+        <nav aria-label="Workspace" className="min-w-0 overflow-x-auto pb-2 [&_button]:shrink-0 [&_button]:whitespace-nowrap">
+          {renderNavTabs()}
+        </nav>
       </div>
     </header>
   );
