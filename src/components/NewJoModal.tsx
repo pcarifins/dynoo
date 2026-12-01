@@ -5,15 +5,13 @@ import { createJobOrder } from '../services/db';
 interface NewJoModalProps {
   isOpen: boolean;
   onClose: () => void;
-  activeOperatorName: string;
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
   isOpen,
   onClose,
-  activeOperatorName,
 }) => {
-  const [joNumber, setJoNumber] = useState(`241000${Math.floor(7300 + Math.random() * 200)}`);
+  const [joNumber, setJoNumber] = useState('');
   const [group, setGroup] = useState<'Engine' | 'Power Train'>('Engine');
   const [componentName, setComponentName] = useState('Engine Assy');
   const [model, setModel] = useState('HD785-7');
@@ -77,12 +75,11 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
         group,
         componentName,
         model,
-        serialNumber: serialNumber.trim() || `SN-${model}-${Math.floor(1000 + Math.random() * 9000)}`,
+        serialNumber: serialNumber.trim(),
         priority,
       });
 
-      // Regenerate next JO number for convenient fast entry
-      setJoNumber(`241000${Math.floor(7300 + Math.random() * 200)}`);
+      setJoNumber('');
       setSerialNumber('');
       onClose();
     } catch (err: any) {
@@ -215,6 +212,8 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               </label>
               <input
                 type="text"
+                required
+                maxLength={120}
                 value={serialNumber}
                 onChange={(e) => setSerialNumber(e.target.value)}
                 placeholder="e.g. SAA12V140E-3-10842"

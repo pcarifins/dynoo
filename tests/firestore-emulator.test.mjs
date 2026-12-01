@@ -1,0 +1,346 @@
+import assert from 'node:assert/strict';
+import { after, before, test as nodeTest } from 'node:test';
+import { deleteApp, initializeApp } from 'firebase/app';
+import {
+  connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signInAnonymously,
+  signInWithEmailAndPassword, signOut,
+} from 'firebase/auth';
+import {
+  collection, connectFirestoreEmulator, deleteDoc, disableNetwork, doc, enableNetwork,
+  getDocFromServer, getDocsFromServer, getFirestore, limit, query, serverTimestamp,
+  setDoc, terminate, Timestamp, updateDoc, where, writeBatch,
+} from 'firebase/firestore';
+import { subscribeWorkspace } from '../src/services/db.ts';
+import { createWorkflow } from '../src/services/workflow.ts';
+import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../src/data/initialTemplates.ts';
+
+function test(name, run, timeout = 10000) {
+  return nodeTest(name, { timeout }, run);
+}
+
+const projectId = 'demo-dynodyn-phase1';
+const authAddress = '127.0.0.1:49110';
+const firestoreAddress = '127.0.0.1:49111';
+const runId = crypto.randomUUID().slice(0, 8);
+const clients = [];
+const password = 'Emulator-fixture-972-wT6';
+const goodChecks = { fuel: true, water: true, combustion: true, lubrication: true };
+const performanceTemplate = INITIAL_CHECKSHETS.find((entry) => entry.categoryKey === 'engine_assy');
+let visitor, unprovisioned, inactive, anonymous, admin, qaMaster, supervisor, operator, otherOperator;
+
+function requireEmulators() {
+  if (process.env.GCLOUD_PROJECT !== projectId || process.env.FIRESTORE_EMULATOR_HOST !== firestoreAddress ||
+      process.env.FIREBASE_AUTH_EMULATOR_HOST !== authAddress) {
+    throw new Error('Run these tests with bun run test:emulator. Only the loopback demo emulators are supported.');
+  }
+}
+
+async function client(label, role, stationCodes = [], active = true) {
+  const app = initializeApp({ apiKey: 'demo-key', projectId, appId: '1:1:web:phase1' }, `${label}-${runId}`);
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, `http://${authAddress}`, { disableWarnings: true });
+  const db = getFirestore(app);
+  connectFirestoreEmulator(db, '127.0.0.1', 49111);
+  const result = { app, auth, db };
+  clients.push(result);
+  if (label.startsWith('visitor')) return result;
+  if (label === 'anonymous') {
+    result.uid = (await signInAnonymously(auth)).user.uid;
+  } else {
+    result.email = `${label}-${runId}@dynodyn.test`;
+    await createUserWithEmailAndPassword(auth, result.email, password);
+    await signOut(auth);
+    result.uid = (await signInWithEmailAndPassword(auth, result.email, password)).user.uid;
+  }
+  if (role) {
+    // The emulator-only owner credential mirrors a Firebase console operator provisioning staff.
+    const response = await fetch(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/staff?documentId=${result.uid}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
+      body: JSON.stringify({ fields: {
+        role: { stringValue: role },
+        active: { booleanValue: active },
+        displayName: { stringValue: label },
+        stationCodes: { arrayValue: { values: stationCodes.map((code) => ({ stringValue: code })) } },
+      } }),
+    });
+    if (!response.ok) throw new Error(`Could not provision ${label}: ${await response.text()}`);
+  }
+  result.workflow = createWorkflow(db, result.uid);
+  return result;
+}
+
+function registration(joNumber) {
+  return { joNumber, group: 'Engine', componentName: 'Engine Assy', model: 'Audit Engine', serialNumber: 'SERIAL-01', priority: 'Normal' };
+}
+
+const idFor = (label) => `PH1-${runId.toUpperCase()}-${label}`;
+const read = async (db, path, id) => (await getDocFromServer(doc(db, path, id))).data();
+const job = (id) => read(supervisor.db, 'jobOrders', id);
+const glt = (joId, workflowVersion, checks = goodChecks) => ({ joId, workflowVersion, checks, stationCode: 'GLT-E', notes: '' });
+
+async function attempts(joId) {
+  const source = query(collection(supervisor.db, 'testingAttempts'), where('joId', '==', joId), limit(50));
+  return (await getDocsFromServer(source)).docs.map((entry) => entry.data());
+}
+
+async function readyForPerformance(label) {
+  const id = await operator.workflow.createJobOrder(registration(idFor(label)));
+  await operator.workflow.submitGltInspection(glt(id, 0));
+  return id;
+}
+
+async function denied(operation) {
+  await assert.rejects(operation, { code: 'permission-denied' });
+}
+
+before(async () => {
+  requireEmulators();
+  visitor = await client('visitor');
+  [unprovisioned, inactive, anonymous, admin, qaMaster, supervisor, operator, otherOperator] = await Promise.all([
+    client('unprovisioned'), client('inactive', 'operator', ['GLT-E'], false),
+    client('anonymous', 'admin'), client('admin', 'admin'), client('qaMaster', 'qaMaster'),
+    client('supervisor', 'supervisor'), client('operator', 'operator', ['GLT-E', 'D1']),
+    client('otherOperator', 'operator', ['GLT-E', 'D2', 'GLT-PT']),
+  ]);
+}, { timeout: 20000 });
+
+after(async () => {
+  await Promise.all(clients.map(async ({ db, app }) => {
+    await terminate(db);
+    await deleteApp(app);
+  }));
+}, { timeout: 12000 });
+
+test('password Auth distinguishes staff from unprovisioned, inactive, anonymous and signed-out clients', async () => {
+  assert.equal(operator.auth.currentUser.email, operator.email);
+  await assert.rejects(signInWithEmailAndPassword(operator.auth, operator.email, 'wrong-password'));
+  assert.equal((await read(operator.db, 'staff', operator.uid)).role, 'operator');
+  await denied(getDocFromServer(doc(operator.db, 'staff', admin.uid)));
+  for (const { db } of [visitor, anonymous, unprovisioned, inactive]) {
+    await denied(getDocsFromServer(collection(db, 'jobOrders')));
+    await denied(getDocsFromServer(collection(db, 'workstations')));
+  }
+  const secondSession = await client('visitor-after-signout');
+  await signInWithEmailAndPassword(secondSession.auth, operator.email, password);
+  await getDocsFromServer(collection(secondSession.db, 'jobOrders'));
+  await signOut(secondSession.auth);
+  await denied(getDocsFromServer(collection(secondSession.db, 'jobOrders')));
+}, 15000);
+
+test('staff profiles can only be provisioned by a trusted console operator', async () => {
+  await denied(setDoc(doc(unprovisioned.db, 'staff', unprovisioned.uid), { role: 'admin', active: true }));
+  await denied(updateDoc(doc(operator.db, 'staff', operator.uid), { role: 'admin' }));
+  await denied(updateDoc(doc(admin.db, 'staff', operator.uid), { role: 'supervisor' }));
+  await denied(getDocsFromServer(collection(admin.db, 'staff')));
+});
+
+test('master initialization is authorized, idempotent, and creates no operational records', async () => {
+  await assert.rejects(operator.workflow.initializeMasterData(), /role/);
+  await denied(setDoc(doc(supervisor.db, 'checksheetTemplates', 'fake'), { id: 'fake' }));
+  const station = INITIAL_WORKSTATIONS.find((entry) => entry.code === 'GLT-E');
+  await denied(setDoc(doc(qaMaster.db, 'workstations', station.id), { ...station, status: 'Idle' }));
+  assert.equal(await qaMaster.workflow.initializeMasterData(), INITIAL_CHECKSHETS.length);
+  assert.equal((await getDocsFromServer(collection(qaMaster.db, 'workstations'))).size, 0);
+  assert.equal(await admin.workflow.initializeMasterData(), INITIAL_WORKSTATIONS.length);
+  assert.equal(await admin.workflow.initializeMasterData(), 0);
+  assert.equal((await read(admin.db, 'workstations', 'ws-d1')).status, 'Idle');
+  assert.equal((await read(admin.db, 'workstations', 'ws-d1')).activeJoId, undefined);
+  await denied(updateDoc(doc(admin.db, 'checksheetTemplates', performanceTemplate.id), { version: 'overwrite' }));
+  await denied(deleteDoc(doc(admin.db, 'workstations', station.id)));
+  assert.equal((await getDocsFromServer(collection(admin.db, 'jobOrders'))).size, 0);
+  assert.equal((await getDocsFromServer(collection(admin.db, 'mriRecords'))).size, 0);
+}, 20000);
+
+test('concurrent JO registrations normalize the key and preserve the winning record', async () => {
+  const id = idFor('DUPLICATE');
+  const races = await Promise.allSettled([
+    operator.workflow.createJobOrder(registration(id)),
+    supervisor.workflow.createJobOrder({ ...registration(` ${id.toLowerCase()} `), serialNumber: 'SERIAL-02' }),
+  ]);
+  assert.equal((races.filter((result) => result.status === 'fulfilled')).length, 1);
+  assert.match(races.find((result) => result.status === 'rejected').reason.message, /already exists/);
+  const persisted = await job(id);
+  assert.equal(persisted.joNumber, id);
+  assert.ok(persisted.createdAt instanceof Timestamp);
+  assert.equal(persisted.receiveDate.isEqual(persisted.createdAt), true);
+  await assert.rejects(operator.workflow.createJobOrder({ ...registration(id), serialNumber: 'CHANGED' }), /already exists/);
+  assert.equal((await job(id)).serialNumber, persisted.serialNumber);
+  const qaOrderId = idFor('QA');
+  await denied(setDoc(doc(qaMaster.db, 'jobOrders', qaOrderId), {
+    ...persisted, id: qaOrderId, joNumber: qaOrderId, createdBy: qaMaster.uid,
+    receiveDate: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await denied(updateDoc(doc(supervisor.db, 'jobOrders', id), { serialNumber: 'CHANGED', workflowVersion: 1, updatedAt: serverTimestamp() }));
+  await denied(deleteDoc(doc(admin.db, 'jobOrders', id)));
+}, 15000);
+
+test('only a valid GLT transition and one immutable attempt survive a two-client race', async () => {
+  const id = await operator.workflow.createJobOrder(registration(idFor('GLT-RACE')));
+  await denied(updateDoc(doc(operator.db, 'jobOrders', id), {
+    status: 'In Performance', gltStatus: 'GOOD', workflowVersion: 1, updatedAt: serverTimestamp(),
+  }));
+  await assert.rejects(otherOperator.workflow.submitGltInspection({ ...glt(id, 0), stationCode: 'GLT-PT' }), /incompatible/);
+  await assert.rejects(supervisor.workflow.submitGltInspection(glt(id, 0)), /role/);
+  const results = await Promise.allSettled([
+    operator.workflow.submitGltInspection(glt(id, 0)),
+    otherOperator.workflow.submitGltInspection(glt(id, 0)),
+  ]);
+  assert.equal((results.filter((entry) => entry.status === 'fulfilled')).length, 1);
+  assert.equal((await job(id)).status, 'In Performance');
+  const [attempt] = await attempts(id);
+  assert.equal((await attempts(id)).length, 1);
+  assert.equal(attempt.attemptNumber, 1);
+  assert.ok(([operator.uid, otherOperator.uid]).includes(attempt.operatorUid));
+  assert.equal(attempt.operator, attempt.operatorUid === operator.uid ? 'operator' : 'otherOperator');
+  assert.equal(attempt.createdAt.isEqual((await job(id)).gltFinishDate), true);
+  await denied(updateDoc(doc(operator.db, 'testingAttempts', attempt.id), { operator: 'Altered' }));
+  await denied(deleteDoc(doc(admin.db, 'testingAttempts', attempt.id)));
+  await denied(getDocsFromServer(collection(supervisor.db, 'testingAttempts')));
+}, 15000);
+
+test('rules reject a forged identity, a contradicted GLT result and a standalone attempt', async () => {
+  const id = await operator.workflow.createJobOrder(registration(idFor('FORGED')));
+  const orderRef = doc(operator.db, 'jobOrders', id);
+
+  function batchAttempt(label, operatorUid, fuel = true, linked = true) {
+    const attemptRef = doc(operator.db, 'testingAttempts', idFor(label));
+    const measurements = Object.fromEntries(Object.keys(goodChecks).map((key) => [
+      key, { value: key !== 'fuel' || fuel, result: key !== 'fuel' || fuel ? 'GOOD' : 'NG' },
+    ]));
+    const batch = writeBatch(operator.db);
+    batch.set(attemptRef, {
+      id: attemptRef.id, joId: id, joNumber: id, testType: 'GLT', attemptNumber: 1,
+      stationCode: 'GLT-E', stationName: 'GLT Engine Gate', operatorUid, operator: 'operator',
+      measurements, overallResult: 'GOOD', failedParameters: [], notes: '', createdAt: serverTimestamp(),
+      templateId: null, templateVersion: null,
+    });
+    if (linked) batch.update(orderRef, {
+      status: 'In Performance', gltStatus: 'GOOD', gltInspector: 'operator', gltFinishDate: serverTimestamp(),
+      gltAttempts: 1, workflowVersion: 1, lastAttemptId: attemptRef.id, openMriId: null, updatedAt: serverTimestamp(),
+    });
+    return batch.commit();
+  }
+  await denied(batchAttempt('FORGED-UID', otherOperator.uid));
+  await denied(batchAttempt('FORGED-RESULT', operator.uid, false));
+  await denied(batchAttempt('UNLINKED', operator.uid, true, false));
+  assert.equal((await job(id)).status, 'In GLT');
+  assert.equal((await attempts(id)).length, 0);
+});
+
+test('GLT failure, MRI review and retest retain complete history and reject stale forms', async () => {
+  const id = await operator.workflow.createJobOrder(registration(idFor('GLT-RETEST')));
+  await operator.workflow.submitGltInspection(glt(id, 0, { ...goodChecks, fuel: false }));
+  const failed = await job(id);
+  assert.equal(failed.status, 'MRI Review');
+  const mriId = failed.openMriId;
+  const mriRef = doc(supervisor.db, 'mriRecords', mriId);
+  assert.equal((await read(supervisor.db, 'mriRecords', mriId)).mriType, 'MRI-A');
+  await denied(updateDoc(mriRef, {
+    status: 'Resolved', correctiveAction: 'Unlinked', approvedBy: 'supervisor', approvedByUid: supervisor.uid, resolvedAt: serverTimestamp(),
+  }));
+  const resolution = { mriId, joId: id, correctiveAction: 'Replaced seal' };
+  await assert.rejects(operator.workflow.resolveMriRecord(resolution), /role/);
+  await supervisor.workflow.resolveMriRecord(resolution);
+  await assert.rejects(supervisor.workflow.resolveMriRecord(resolution), /no longer linked/);
+  await assert.rejects(operator.workflow.submitGltInspection(glt(id, 0)), /changed/);
+  await operator.workflow.submitGltInspection(glt(id, 2));
+  const saved = await attempts(id);
+  assert.deepEqual(saved.map((entry) => entry.attemptNumber).sort(), [1, 2]);
+  assert.equal((await read(supervisor.db, 'mriRecords', mriId)).approvedByUid, supervisor.uid);
+  await denied(updateDoc(mriRef, { findings: 'Rewrite' }));
+  await denied(deleteDoc(doc(admin.db, 'mriRecords', mriId)));
+}, 15000);
+
+test('Performance requires a supervisor-assigned compatible station and can complete after MRI-B retest', async () => {
+  const id = await readyForPerformance('PERFORMANCE');
+  const allocate = { joId: id, workflowVersion: 1, stationCode: 'D1', queueOrder: 5 };
+  const items = performanceTemplate.sections.flatMap((section) => section.items);
+  const measurements = Object.fromEntries(items.map((item) => [
+    item.id, { value: item.type === 'number' ? (item.min ?? item.max ?? 1) : 'OK', result: 'GOOD' },
+  ]));
+  const submission = {
+    joId: id, workflowVersion: 1, stationCode: 'D1', measurements, overallResult: 'GOOD', notes: '',
+    templateId: performanceTemplate.id, templateVersion: performanceTemplate.version,
+  };
+  await assert.rejects(operator.workflow.submitPerformanceTest(submission), /assigned/);
+  await assert.rejects(operator.workflow.allocateWorkstation(allocate), /role/);
+  await assert.rejects(supervisor.workflow.allocateWorkstation({ ...allocate, stationCode: 'TB1' }), /incompatible/);
+  await supervisor.workflow.allocateWorkstation(allocate);
+  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 2 }), /not assigned/);
+  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 2, stationCode: 'D2' }), /assigned/);
+  const failedMeasurements = { ...measurements, [items[0].id]: { value: -1, result: 'NG' } };
+  assert.throws(() => operator.workflow.submitPerformanceTest({ ...submission, measurements: failedMeasurements }), /cannot be submitted as GOOD/);
+  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 2, overallResult: 'NG', measurements: failedMeasurements });
+  const failed = await job(id);
+  assert.equal(failed.status, 'MRI Review');
+  assert.equal((await read(supervisor.db, 'mriRecords', failed.openMriId)).mriType, 'MRI-B');
+  await supervisor.workflow.resolveMriRecord({ mriId: failed.openMriId, joId: id, correctiveAction: 'Corrected fault' });
+  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4 });
+  await assert.rejects(operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4 }), /changed/);
+  const completed = await job(id);
+  assert.equal(completed.status, 'Done');
+  assert.ok(completed.completedAt instanceof Timestamp);
+  const history = await attempts(id);
+  assert.deepEqual(history.filter((entry) => entry.testType === 'Performance').map((entry) => entry.attemptNumber).sort(), [1, 2]);
+  assert.equal(history.find((entry) => entry.testType === 'Performance').templateVersion, performanceTemplate.version);
+  await denied(updateDoc(doc(admin.db, 'jobOrders', id), {
+    status: 'In GLT', workflowVersion: completed.workflowVersion + 1, updatedAt: serverTimestamp(),
+  }));
+}, 20000);
+
+test('realtime workspace feeds detect changes across clients, cached snapshots and reconnect', async () => {
+  const id = idFor('REALTIME');
+  const history = [];
+  let check = () => {};
+  const stop = subscribeWorkspace((event) => {
+    history.push(event);
+    check();
+  }, supervisor.db);
+  function waitFor(predicate) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for Firestore listener')), 5000);
+      check = () => {
+        const found = history.find(predicate);
+        if (found) {
+          clearTimeout(timer);
+          resolve(found);
+        }
+      };
+      check();
+    });
+  }
+  try {
+    await waitFor((entry) => entry.feed === 'activeOrders' && entry.fromCache === false);
+    history.length = 0;
+    await disableNetwork(supervisor.db);
+    await waitFor((entry) => entry.feed === 'activeOrders' && entry.fromCache === true);
+    await operator.workflow.createJobOrder(registration(id));
+    await enableNetwork(supervisor.db);
+    const active = await waitFor((entry) => entry.feed === 'activeOrders' &&
+      entry.fromCache === false && entry.rows.some((order) => order.id === id));
+    assert.equal(active.pending, false);
+    assert.match(active.rows.find((order) => order.id === id).receiveDate, /Z$/);
+    await operator.workflow.submitGltInspection(glt(id, 0));
+    await waitFor((entry) => entry.feed === 'activeOrders' && entry.fromCache === false &&
+      entry.rows.some((order) => order.id === id && order.status === 'In Performance'));
+    await disableNetwork(supervisor.db);
+    const pendingAssignment = updateDoc(doc(supervisor.db, 'jobOrders', id), {
+      assignedStation: 'Dyno 1', assignedStationCode: 'D1', queueOrder: 1,
+      workflowVersion: 2, updatedAt: serverTimestamp(),
+    });
+    try {
+      await waitFor((entry) => entry.feed === 'activeOrders' && entry.pending &&
+        entry.rows.some((order) => order.id === id && order.assignedStationCode === 'D1'));
+    } finally {
+      await enableNetwork(supervisor.db);
+      await pendingAssignment;
+    }
+    await waitFor((entry) => entry.feed === 'activeOrders' && !entry.pending && entry.fromCache === false &&
+      entry.rows.some((order) => order.id === id && order.assignedStationCode === 'D1'));
+    assert.equal(history.find((entry) => 'error' in entry), undefined);
+  } finally {
+    stop();
+    await enableNetwork(supervisor.db);
+  }
+}, 20000);

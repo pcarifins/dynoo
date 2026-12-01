@@ -10,7 +10,7 @@ import {
   Sparkles,
   ChevronDown
 } from 'lucide-react';
-import { Workstation } from '../types';
+import { StaffRole, Workstation } from '../types';
 
 interface NavbarProps {
   currentStation: Workstation;
@@ -18,6 +18,7 @@ interface NavbarProps {
   onSelectView: (view: string) => void;
   onOpenStationHub: () => void;
   urgentCount: number;
+  staffRole: StaffRole;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -26,8 +27,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectView,
   onOpenStationHub,
   urgentCount,
+  staffRole,
 }) => {
-  const isSupervisor = currentStation.code === 'SPV' || currentStation.code === 'QM';
+  const isSupervisor = staffRole !== 'operator';
   const isGlt = currentStation.category === 'GLT Inspection Gates';
   const isDynoOrBench = currentStation.category === 'Engine Dynamometer Bays' || currentStation.category === 'Power Train & Bench Stations';
 
@@ -84,6 +86,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span>JO Pipeline</span>
           </button>
 
+          {staffRole !== 'qaMaster' && (
           <button
             onClick={() => onSelectView('supervisor')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
@@ -95,6 +98,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <SlidersHorizontal className="w-3.5 h-3.5 text-slate-700" />
             <span>Supervisor SLA</span>
           </button>
+          )}
 
           <button
             onClick={() => onSelectView('mri')}
@@ -112,6 +116,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </button>
 
+          {staffRole !== 'supervisor' && (
           <button
             onClick={() => onSelectView('qamaster')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
@@ -122,6 +127,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <span>QA Master</span>
           </button>
+          )}
         </div>
       );
     }
@@ -237,7 +243,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Bell className="w-4 h-4 text-slate-700" />
               </button>
               <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
-                1
+                {urgentCount}
               </span>
             </div>
 
@@ -253,7 +259,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <ChevronDown className="w-3 h-3 text-slate-400 group-hover:text-slate-700" />
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  {currentStation.category.includes('Command') ? 'Supervisor' : 'Operator'}
+                  {staffRole === 'qaMaster' ? 'QA Master' : staffRole}
                 </div>
               </div>
 

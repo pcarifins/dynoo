@@ -1,0 +1,256 @@
+import { collection, doc, runTransaction, serverTimestamp, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
+import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../data/initialTemplates';
+import type { ComponentGroup, PriorityLevel, StaffProfile, StaffRole, TestMeasurementRecord } from '../types';
+
+export function readStaffProfile(data?: DocumentData): StaffProfile | null {
+  if (!data || data.active !== true ||
+      !['operator', 'supervisor', 'qaMaster', 'admin'].includes(data.role) ||
+      typeof data.displayName !== 'string' || !data.displayName.trim() || data.displayName.length > 120 ||
+      !Array.isArray(data.stationCodes) || !data.stationCodes.every((code) => typeof code === 'string')) {
+    return null;
+  }
+  return { active: true, role: data.role, displayName: data.displayName, stationCodes: data.stationCodes };
+}
+
+interface NewOrder {
+  joNumber: string;
+  group: ComponentGroup;
+  componentName: string;
+  model: string;
+  serialNumber: string;
+  customer?: string;
+  assembler?: string;
+  priority: PriorityLevel;
+  notes?: string;
+}
+
+interface GateSubmission {
+  joId: string;
+  workflowVersion: number;
+  stationCode: string;
+  notes: string;
+}
+
+const gltItems = ['fuel', 'water', 'combustion', 'lubrication'] as const;
+type GltChecks = Record<typeof gltItems[number], boolean>;
+const canReceive: StaffRole[] = ['operator', 'supervisor', 'admin'];
+const canDispatch: StaffRole[] = ['supervisor', 'admin'];
+
+export function createWorkflow(db: Firestore, uid: string) {
+  const actorRef = doc(db, 'staff', uid);
+  const orderRef = (id: string) => doc(db, 'jobOrders', id);
+  const stationRef = (code: string) => doc(db, 'workstations', `ws-${code.toLowerCase()}`);
+
+  async function authorized(tx: Transaction, roles: StaffRole[]) {
+    const staff = readStaffProfile((await tx.get(actorRef)).data());
+    if (!staff || !roles.includes(staff.role)) throw new Error('Your staff role cannot perform this action.');
+    return staff;
+  }
+
+  async function currentOrder(tx: Transaction, id: string, version: number, status: string) {
+    const order = (await tx.get(orderRef(id))).data();
+    if (!order || order.status !== status || (order.workflowVersion ?? 0) !== version) {
+      throw new Error('This job order changed. Reopen it to see the current workflow state.');
+    }
+    return order;
+  }
+
+  async function stationFor(tx: Transaction, code: string, group: string, gate: 'GLT' | 'Performance') {
+    if (!/^[A-Z0-9-]{1,32}$/.test(code)) throw new Error('Invalid workstation code.');
+    const station = (await tx.get(stationRef(code))).data();
+    const categories = gate === 'GLT'
+      ? ['GLT Inspection Gates']
+      : ['Engine Dynamometer Bays', 'Power Train & Bench Stations'];
+    if (!station || station.code !== code || station.status === 'Maintenance' ||
+        !categories.includes(station.category) || !station.compatibleGroups.includes(group)) {
+      throw new Error('This workstation is unavailable or incompatible with the job order.');
+    }
+    return station;
+  }
+
+  async function createJobOrder(input: NewOrder) {
+    const id = input.joNumber.trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(id)) throw new Error('Use 1–64 letters, digits, hyphens or underscores for the JO number.');
+    if (!input.componentName.trim() || !input.model.trim() || !input.serialNumber.trim()) {
+      throw new Error('Component, model and actual serial number are required.');
+    }
+
+    await runTransaction(db, async (tx) => {
+      await authorized(tx, canReceive);
+      const ref = orderRef(id);
+      if ((await tx.get(ref)).exists()) throw new Error(`Job order "${id}" already exists.`);
+      tx.set(ref, {
+        id, joNumber: id, group: input.group,
+        componentName: input.componentName.trim(), model: input.model.trim(),
+        serialNumber: input.serialNumber.trim(), customer: input.customer?.trim() ?? '',
+        assembler: input.assembler?.trim() ?? '', notes: input.notes?.trim() ?? '',
+        status: 'In GLT', gltStatus: 'Pending', performanceStatus: 'Waiting',
+        assignedStation: null, assignedStationCode: null, queueOrder: 99,
+        priority: input.priority, createdBy: uid, workflowVersion: 0,
+        gltAttempts: 0, performanceAttempts: 0, lastAttemptId: null, openMriId: null,
+        receiveDate: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+    });
+    return id;
+  }
+
+  async function allocateWorkstation(input: { joId: string; workflowVersion: number; stationCode: string; queueOrder: number }) {
+    if (!Number.isInteger(input.queueOrder) || input.queueOrder < 1 || input.queueOrder > 999) {
+      throw new Error('Queue position must be between 1 and 999.');
+    }
+    await runTransaction(db, async (tx) => {
+      await authorized(tx, canDispatch);
+      const order = await currentOrder(tx, input.joId, input.workflowVersion, 'In Performance');
+      const station = await stationFor(tx, input.stationCode, order.group, 'Performance');
+      tx.update(orderRef(input.joId), {
+        assignedStation: station.name, assignedStationCode: station.code,
+        queueOrder: input.queueOrder, workflowVersion: input.workflowVersion + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  }
+
+  async function submitTest(
+    input: GateSubmission,
+    testType: 'GLT' | 'Performance',
+    measurements: Record<string, TestMeasurementRecord>,
+    overallResult: 'GOOD' | 'NG',
+    failedParameters: string[],
+    template?: { id: string; version: string },
+  ) {
+    const attempt = doc(collection(db, 'testingAttempts'));
+    await runTransaction(db, async (tx) => {
+      const staff = await authorized(tx, ['operator']);
+      if (!staff.stationCodes.includes(input.stationCode)) throw new Error('You are not assigned to this workstation.');
+      const glt = testType === 'GLT';
+      const order = await currentOrder(tx, input.joId, input.workflowVersion, glt ? 'In GLT' : 'In Performance');
+      const station = await stationFor(tx, input.stationCode, order.group, testType);
+      if (!glt && (order.gltStatus !== 'GOOD' || order.assignedStationCode !== input.stationCode)) {
+        throw new Error('This job order must pass GLT and be assigned to your workstation.');
+      }
+      if (template) {
+        const saved = (await tx.get(doc(db, 'checksheetTemplates', template.id))).data();
+        if (!saved || saved.version !== template.version || saved.group !== order.group) {
+          throw new Error('The checksheet template changed. Reopen the job order.');
+        }
+      }
+
+      const attemptCount = glt ? 'gltAttempts' : 'performanceAttempts';
+      const attemptNumber = (order[attemptCount] ?? 0) + 1;
+      const failed = overallResult === 'NG';
+      const notes = input.notes.trim();
+      const failures = failed && failedParameters.length === 0 ? ['Operator review'] : failedParameters;
+      tx.set(attempt, {
+        id: attempt.id, joId: input.joId, joNumber: order.joNumber, testType, attemptNumber,
+        stationCode: station.code, stationName: station.name, operatorUid: uid, operator: staff.displayName,
+        measurements, overallResult, failedParameters: failures, notes, createdAt: serverTimestamp(),
+        templateId: template?.id ?? null, templateVersion: template?.version ?? null,
+      });
+
+      if (failed) {
+        tx.set(doc(db, 'mriRecords', attempt.id), {
+          id: attempt.id, attemptId: attempt.id, joId: input.joId, joNumber: order.joNumber,
+          componentName: order.componentName, model: order.model, mriType: glt ? 'MRI-A' : 'MRI-B',
+          failedParameters: failures, findings: notes || 'Test checks did not pass.',
+          pic: staff.displayName, openedBy: uid, status: 'Open', createdAt: serverTimestamp(),
+        });
+      }
+
+      const gateFields = glt
+        ? { gltStatus: overallResult, gltInspector: staff.displayName, ...(failed ? {} : { gltFinishDate: serverTimestamp() }) }
+        : { performanceStatus: overallResult, perfTester: staff.displayName,
+            ...(failed ? {} : { perfFinishDate: serverTimestamp(), completedAt: serverTimestamp() }) };
+      tx.update(orderRef(input.joId), {
+        ...gateFields,
+        status: failed ? 'MRI Review' : glt ? 'In Performance' : 'Done',
+        [attemptCount]: attemptNumber, lastAttemptId: attempt.id,
+        openMriId: failed ? attempt.id : null, workflowVersion: input.workflowVersion + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  }
+
+  function submitGltInspection(input: GateSubmission & { checks: GltChecks }) {
+    if (gltItems.some((key) => typeof input.checks[key] !== 'boolean')) {
+      throw new Error('Complete all four GLT checks.');
+    }
+    const failed = gltItems.filter((key) => !input.checks[key]);
+    const measurements = Object.fromEntries(gltItems.map((key) => [
+      key, { value: input.checks[key], result: input.checks[key] ? 'GOOD' : 'NG' },
+    ])) as Record<string, TestMeasurementRecord>;
+    return submitTest(input, 'GLT', measurements, failed.length ? 'NG' : 'GOOD', failed);
+  }
+
+  function submitPerformanceTest(input: GateSubmission & {
+    measurements: Record<string, TestMeasurementRecord>;
+    overallResult: 'GOOD' | 'NG';
+    templateId: string;
+    templateVersion: string;
+  }) {
+    const items = Object.entries(input.measurements);
+    if (!items.length || items.some(([, measurement]) => measurement.result === 'NA')) {
+      throw new Error('Complete all required performance measurements.');
+    }
+    const failed = items.filter(([, measurement]) => measurement.result === 'NG').map(([key]) => key);
+    if (failed.length && input.overallResult === 'GOOD') throw new Error('A failed measurement cannot be submitted as GOOD.');
+    if (!failed.length && input.overallResult === 'NG' && !input.notes.trim()) {
+      throw new Error('Add a reason for the NG decision.');
+    }
+    return submitTest(input, 'Performance', input.measurements, input.overallResult, failed, {
+      id: input.templateId, version: input.templateVersion,
+    });
+  }
+
+  async function resolveMriRecord(input: { mriId: string; joId: string; correctiveAction: string }) {
+    const correctiveAction = input.correctiveAction.trim();
+    if (!correctiveAction) throw new Error('A corrective action is required.');
+    await runTransaction(db, async (tx) => {
+      const staff = await authorized(tx, canDispatch);
+      const mriRef = doc(db, 'mriRecords', input.mriId);
+      const mri = (await tx.get(mriRef)).data();
+      const order = (await tx.get(orderRef(input.joId))).data();
+      if (!mri || !order || mri.joId !== input.joId || !['Open', 'In Progress'].includes(mri.status) ||
+          order.status !== 'MRI Review' || order.openMriId !== mriRef.id || order.lastAttemptId !== mriRef.id) {
+        throw new Error('This MRI is no longer linked to an open retest.');
+      }
+      const glt = mri.mriType === 'MRI-A';
+      tx.update(mriRef, {
+        status: 'Resolved', correctiveAction, approvedBy: staff.displayName, approvedByUid: uid,
+        resolvedAt: serverTimestamp(),
+      });
+      tx.update(orderRef(input.joId), {
+        ...(glt ? { status: 'In GLT', gltStatus: 'Pending' } : { status: 'In Performance', performanceStatus: 'Waiting' }),
+        openMriId: null, workflowVersion: (order.workflowVersion ?? 0) + 1, updatedAt: serverTimestamp(),
+      });
+    });
+  }
+
+  async function createMissing(tx: Transaction, records: { ref: DocumentReference; data: DocumentData }[]) {
+    const existing = await Promise.all(records.map(({ ref }) => tx.get(ref)));
+    const missing = records.filter((_, index) => !existing[index].exists());
+    for (const { ref, data } of missing) tx.set(ref, data);
+    return missing.length;
+  }
+
+  async function initializeMasterData() {
+    const { role, templateCount } = await runTransaction(db, async (tx) => {
+      const staff = await authorized(tx, ['qaMaster', 'admin']);
+      const templateCount = await createMissing(tx, INITIAL_CHECKSHETS.map((template) => ({
+        ref: doc(db, 'checksheetTemplates', template.id), data: { ...template, updatedAt: serverTimestamp() },
+      })));
+      return { role: staff.role, templateCount };
+    });
+    if (role !== 'admin') return templateCount;
+
+    const workstationCount = await runTransaction(db, async (tx) => {
+      await authorized(tx, ['admin']);
+      return createMissing(tx, INITIAL_WORKSTATIONS.map((station) => {
+        const { activeJoId: _demoJo, ...definition } = station;
+        return { ref: doc(db, 'workstations', station.id), data: { ...definition, status: 'Idle' } };
+      }));
+    });
+    return templateCount + workstationCount;
+  }
+
+  return { createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, resolveMriRecord, initializeMasterData };
+}

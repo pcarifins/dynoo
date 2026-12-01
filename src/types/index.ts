@@ -4,6 +4,15 @@ export type JobOrderStatus = 'In GLT' | 'In Performance' | 'Done' | 'MRI Review'
 
 export type GateResult = 'Pending' | 'GOOD' | 'NG';
 
+export type StaffRole = 'operator' | 'supervisor' | 'qaMaster' | 'admin';
+
+export interface StaffProfile {
+  role: StaffRole;
+  active: boolean;
+  displayName: string;
+  stationCodes: string[];
+}
+
 export type PriorityLevel = 'Normal' | 'Urgent';
 
 export interface JobOrder {
@@ -22,7 +31,7 @@ export interface JobOrder {
   assignedStationCode: string | null; // e.g. "D1", "TB1"
   queueOrder: number;
   priority: PriorityLevel;
-  receiveDate: string; // ISO string from serverTimestamp
+  receiveDate: string; // Display-normalized ISO timestamp
   assemblyDate: string;
   gltFinishDate?: string | null;
   perfFinishDate?: string | null;
@@ -32,6 +41,10 @@ export interface JobOrder {
   notes?: string;
   createdAt: any;
   updatedAt: any;
+  workflowVersion?: number;
+  gltAttempts?: number;
+  performanceAttempts?: number;
+  openMriId?: string | null;
 }
 
 export interface ChecksheetItem {
@@ -79,6 +92,9 @@ export interface TestingAttempt {
   stationCode: string;
   stationName: string;
   operator: string;
+  operatorUid?: string;
+  templateId?: string | null;
+  templateVersion?: string | null;
   measurements: Record<string, TestMeasurementRecord>;
   overallResult: 'GOOD' | 'NG';
   notes?: string;

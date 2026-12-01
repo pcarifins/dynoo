@@ -16,7 +16,7 @@ interface PerformanceAreaViewProps {
   workstations: Workstation[];
   templates: ChecksheetTemplate[];
   currentStation: Workstation;
-  activeOperatorName: string;
+  canSubmit: boolean;
   selectedJoForPerf: JobOrder | null;
   onSelectJoForPerf: (jo: JobOrder | null) => void;
 }
@@ -26,7 +26,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
   workstations,
   templates,
   currentStation,
-  activeOperatorName,
+  canSubmit,
   selectedJoForPerf,
   onSelectJoForPerf,
 }) => {
@@ -43,10 +43,11 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
   const [decision, setDecision] = useState<'GOOD' | 'NG' | null>(null);
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
   // Filter jobs for this specific test station (Prioritize Urgent to match Screenshot 4)
   const assignedJobs = jobOrders
-    .filter((j) => j.status === 'In Performance' && (j.assignedStationCode === activeStation?.code || (!j.assignedStationCode && activeStation?.code === 'D1')))
+    .filter((j) => j.status === 'In Performance' && j.assignedStationCode === activeStation?.code)
     .sort((a, b) => {
       if (a.priority === 'Urgent' && b.priority !== 'Urgent') return -1;
       if (b.priority === 'Urgent' && a.priority !== 'Urgent') return 1;
@@ -55,107 +56,71 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
   const totalAssignedWaiting = assignedJobs.length;
   const unassignedQueueCount = jobOrders.filter((j) => j.status === 'In Performance' && !j.assignedStationCode).length;
-  const stationMriCount = Math.max(1, jobOrders.filter((j) => j.performanceStatus === 'NG').length);
+  const stationMriCount = jobOrders.filter((j) => j.assignedStationCode === activeStation?.code && j.performanceStatus === 'NG').length;
 
-  const getTemplateForJo = (jo: JobOrder): ChecksheetTemplate => {
-    const matchByKey = templates.find((t) => 
-      jo.componentName.toLowerCase().includes(t.categoryKey.replace(/_/g, ' ')) ||
-      t.title.toLowerCase().includes(jo.componentName.toLowerCase())
-    );
-    if (matchByKey) return matchByKey;
+  function getTemplateForJo(job: JobOrder) {
+    const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const name = normalize(job.componentName);
+    return templates.find((template) => template.group === job.group &&
+      (name.includes(normalize(template.categoryKey)) || normalize(template.title).includes(name)));
+  }
 
-    const matchByModel = templates.find((t) => 
-      t.modelFamilies.some((m) => jo.model.includes(m))
-    );
-    if (matchByModel) return matchByModel;
-
-    return templates.find((t) => t.group === jo.group) || templates[0];
-  };
-
-  const handleOpenChecksheet = (jo: JobOrder) => {
-    onSelectJoForPerf(jo);
-    const tmpl = getTemplateForJo(jo);
-
-    const initMeas: Record<string, { value: string; result: 'GOOD' | 'NG' | 'NA' }> = {};
-    if (tmpl) {
-      tmpl.sections.forEach((sec) => {
-        sec.items.forEach((item) => {
-          initMeas[item.id] = {
-            value: '',
-            result: 'NA',
-          };
-        });
-      });
-    }
-
-    setMeasurements(initMeas);
+  function handleOpenChecksheet(job: JobOrder) {
+    setMeasurements({});
     setDecision(null);
     setNotes('');
-  };
+    setError('');
+    onSelectJoForPerf(job);
+  }
 
-  const handleValueChange = (itemId: string, rawVal: string, min?: number, max?: number) => {
-    const num = parseFloat(rawVal);
-    let result: 'GOOD' | 'NG' | 'NA' = 'GOOD';
+  function handleValueChange(itemId: string, rawValue: string, min?: number, max?: number) {
+    const numeric = Number(rawValue);
+    const failed = (min !== undefined && numeric < min) || (max !== undefined && numeric > max);
+    const result = !rawValue.trim() ? 'NA' : failed ? 'NG' : 'GOOD';
+    setMeasurements((previous) => ({ ...previous, [itemId]: { value: rawValue, result } }));
+    if (failed) setDecision('NG');
+  }
 
-    if (rawVal.trim() === '') {
-      result = 'NA';
-    } else if (!isNaN(num)) {
-      if (min !== undefined && num < min) result = 'NG';
-      if (max !== undefined && num > max) result = 'NG';
-    }
+  const currentTmpl = selectedJoForPerf ? getTemplateForJo(selectedJoForPerf) : undefined;
+  const items = currentTmpl?.sections.flatMap((section) => section.items) ?? [];
+  const required = items.filter((item) => item.required);
+  const anyFailed = Object.values(measurements).some((measurement) => measurement.result === 'NG');
+  const totalItemsCount = items.length;
+  const filledItemsCount = Object.values(measurements).filter((measurement) => measurement.result !== 'NA').length;
+  const isFormComplete = !!currentTmpl && filledItemsCount > 0 &&
+    required.every((item) => !!measurements[item.id]?.value.trim()) && decision !== null &&
+    (!anyFailed || decision === 'NG') && (decision !== 'NG' || anyFailed || !!notes.trim());
 
-    const updated = {
-      ...measurements,
-      [itemId]: { value: rawVal, result },
-    };
-    setMeasurements(updated);
-
-    const anyNg = Object.values(updated).some((m) => m.result === 'NG');
-    if (anyNg) {
-      setDecision('NG');
-    }
-  };
-
-  const handleSubmitChecksheet = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedJoForPerf || !activeStation || !decision) return;
-
+  async function handleSubmitChecksheet(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canSubmit || !selectedJoForPerf || !activeStation || !currentTmpl || !decision || !isFormComplete) return;
+    setError('');
     setIsSubmitting(true);
     try {
-      const formattedMeasurements: Record<string, TestMeasurementRecord> = {};
-      for (const [key, val] of Object.entries(measurements)) {
-        formattedMeasurements[key] = {
-          value: parseFloat(val.value) || val.value,
-          result: val.result === 'NA' ? 'GOOD' : val.result,
+      const formatted: Record<string, TestMeasurementRecord> = {};
+      for (const item of items) {
+        const measurement = measurements[item.id];
+        if (!measurement || measurement.result === 'NA') continue;
+        formatted[item.id] = {
+          value: item.type === 'number' ? Number(measurement.value) : measurement.value.trim(),
+          result: measurement.result,
+          ...(item.min === undefined ? {} : { min: item.min }),
+          ...(item.max === undefined ? {} : { max: item.max }),
+          ...(item.unit ? { unit: item.unit } : {}),
         };
       }
-
       await submitPerformanceTest({
-        joId: selectedJoForPerf.id,
-        joNumber: selectedJoForPerf.joNumber,
-        stationCode: activeStation.code,
-        stationName: activeStation.name,
-        operator: activeOperatorName || 'Dyno Operator',
-        measurements: formattedMeasurements,
-        overallResult: decision,
-        notes,
-        attemptNumber: 1,
+        joId: selectedJoForPerf.id, workflowVersion: selectedJoForPerf.workflowVersion ?? 0,
+        stationCode: activeStation.code, measurements: formatted, overallResult: decision, notes,
+        templateId: currentTmpl.id, templateVersion: currentTmpl.version,
       });
-
       onSelectJoForPerf(null);
-    } catch (err) {
-      alert(`Error submitting test: ${err instanceof Error ? err.message : String(err)}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const currentTmpl = selectedJoForPerf ? getTemplateForJo(selectedJoForPerf) : null;
-  const totalItemsCount = currentTmpl 
-    ? currentTmpl.sections.reduce((acc, s) => acc + s.items.length, 0) 
-    : 0;
-  const filledItemsCount = Object.values(measurements).filter((m) => m.value.trim() !== '').length;
-  const isFormComplete = filledItemsCount >= totalItemsCount && decision !== null;
+  }
 
   return (
     <div className="space-y-6">
@@ -176,7 +141,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
           {testStations.map((station) => (
             <button
               key={station.id}
-              onClick={() => setSelectedStationCode(station.code)}
+              onClick={() => { setSelectedStationCode(station.code); onSelectJoForPerf(null); }}
               className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap ${
                 selectedStationCode === station.code
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -310,7 +275,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                   return (
                     <tr 
                       key={job.id} 
-                      onClick={() => handleOpenChecksheet(job)}
+                      onClick={() => { if (canSubmit && activeStation?.status !== 'Maintenance') handleOpenChecksheet(job); }}
                       className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                     >
                       {/* Urutan */}
@@ -402,7 +367,13 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
       </div>
 
       {/* Performance Test Checksheet Modal (Matches Screenshot 2) */}
-      {selectedJoForPerf && currentTmpl && (
+      {selectedJoForPerf && !currentTmpl && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-white p-4 text-sm text-red-800">
+          There is no matching saved checksheet template for {selectedJoForPerf.componentName}.
+          <button type="button" className="ml-3 underline" onClick={() => onSelectJoForPerf(null)}>Dismiss</button>
+        </div>
+      )}
+      {canSubmit && selectedJoForPerf && currentTmpl && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-2xs p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-150">
             
@@ -502,6 +473,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setDecision('GOOD')}
+                    disabled={anyFailed}
                     className={`p-4 rounded-xl border text-left transition-all flex items-start gap-3.5 ${
                       decision === 'GOOD'
                         ? 'bg-emerald-50/60 border-emerald-500 ring-2 ring-emerald-500/20'
@@ -550,6 +522,13 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
 
                 </div>
               </div>
+
+              <label className="block text-sm font-medium">
+                Test notes {decision === 'NG' && !anyFailed ? '(required for this NG decision)' : ''}
+                <textarea className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={notes}
+                  maxLength={4000} onChange={(event) => setNotes(event.target.value)} />
+              </label>
+              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
               {/* Modal Footer Controls (Matches Screenshot 2) */}
               <div className="pt-4 border-t border-slate-200 flex items-center justify-between">

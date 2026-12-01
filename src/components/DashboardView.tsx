@@ -169,7 +169,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-            <span>Recorded this month</span>
+            <span>In the loaded orders</span>
           </div>
         </div>
 
@@ -205,13 +205,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-4 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              0.2
+              —
             </span>
             <span className="text-xs text-slate-500">hari</span>
           </div>
           <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-            <span>GLT to Final Test completion</span>
+            <span>Lead Time reporting pending</span>
           </div>
         </div>
 
@@ -226,7 +226,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-4 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              4.0
+              —
             </span>
             <span className="text-xs text-slate-500">hari avg</span>
           </div>
@@ -285,7 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-right">
                   <div className="text-xs font-medium text-slate-700 flex items-center justify-end gap-1">
                     <Clock className="w-3 h-3 text-slate-400" />
-                    <span>2 days</span>
+                    <span>{calculateAging(job.receiveDate).text}</span>
                   </div>
                   <div className="text-[10px] text-slate-400">Waiting in queue</div>
                 </div>
@@ -342,7 +342,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <span className="text-[11px] text-slate-500">{job.group}</span>
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
-                      Line: <span className="font-semibold text-slate-800">{job.assignedStation || 'Bench 1 (Seq #1)'}</span>
+                      Line: <span className="font-semibold text-slate-800">{job.assignedStation || 'Unassigned'}</span>
                     </div>
                   </div>
                 </div>
@@ -350,7 +350,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-right">
                   <div className="text-xs font-medium text-slate-700 flex items-center justify-end gap-1">
                     <Clock className="w-3 h-3 text-slate-400" />
-                    <span>2 days</span>
+                    <span>{calculateAging(job.gltFinishDate).text}</span>
                   </div>
                   <div className="text-[10px] text-slate-400">GLT Finished</div>
                 </div>

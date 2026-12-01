@@ -16,13 +16,13 @@ import { resolveMriRecord, formatFirestoreTimestamp } from '../services/db';
 interface MriDefectViewProps {
   mriRecords: MriRecord[];
   jobOrders: JobOrder[];
-  supervisorName: string;
+  canResolve: boolean;
 }
 
 export const MriDefectView: React.FC<MriDefectViewProps> = ({
   mriRecords,
   jobOrders,
-  supervisorName,
+  canResolve,
 }) => {
   const [activeTab, setActiveTab] = useState<'ALL' | 'MRI-A' | 'MRI-B'>('ALL');
   const [selectedMri, setSelectedMri] = useState<MriRecord | null>(null);
@@ -45,7 +45,7 @@ export const MriDefectView: React.FC<MriDefectViewProps> = ({
 
   const handleResolveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedMri) return;
+    if (!canResolve || !selectedMri) return;
 
     setIsSubmitting(true);
     try {
@@ -53,8 +53,6 @@ export const MriDefectView: React.FC<MriDefectViewProps> = ({
         mriId: selectedMri.id,
         joId: selectedMri.joId,
         correctiveAction,
-        supervisor: supervisorName || 'QC Supervisor',
-        retestGate: selectedMri.mriType === 'MRI-A' ? 'GLT' : 'Performance',
       });
 
       setSelectedMri(null);
@@ -193,7 +191,7 @@ export const MriDefectView: React.FC<MriDefectViewProps> = ({
 
               {/* Action Button */}
               <div className="p-4 bg-slate-50 border-t border-slate-100">
-                {!isResolved ? (
+                {!isResolved && canResolve && (
                   <button
                     onClick={() => handleOpenResolutionModal(record)}
                     className="w-full py-2 px-3 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
@@ -201,10 +199,11 @@ export const MriDefectView: React.FC<MriDefectViewProps> = ({
                     <Wrench className="w-4 h-4" />
                     <span>Investigasi & Otorisasi Retest</span>
                   </button>
-                ) : (
+                )}
+                {isResolved && (
                   <div className="text-xs text-emerald-700 font-semibold flex items-center justify-center gap-1">
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Corrective Action Completed & Retested</span>
+                    <span>Corrective action approved · retest authorized</span>
                   </div>
                 )}
               </div>

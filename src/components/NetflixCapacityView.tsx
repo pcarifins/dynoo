@@ -106,15 +106,15 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
       const compGroup = station.code === 'GLT-PT' ? 'Power Train' : 'Engine';
       const gltJobs = jobOrders.filter((j) => j.status === 'In GLT' && j.group === compGroup);
       activeJob = gltJobs.find((j) => j.priority === 'Urgent') || gltJobs[0];
-      queuedJobs = gltJobs.slice(1);
+      queuedJobs = gltJobs.filter((job) => job.id !== activeJob?.id);
     } else {
       // Performance Testing Rooms
       const perfJobs = jobOrders.filter((j) => 
         j.status === 'In Performance' && 
-        (j.assignedStationCode === station.code || (!j.assignedStationCode && station.code === 'D1'))
+        j.assignedStationCode === station.code
       );
       activeJob = perfJobs.find((j) => j.priority === 'Urgent') || perfJobs[0];
-      queuedJobs = perfJobs.slice(1);
+      queuedJobs = perfJobs.filter((job) => job.id !== activeJob?.id);
     }
 
     const isOccupied = !!activeJob;
@@ -178,7 +178,7 @@ export const NetflixCapacityView: React.FC<NetflixCapacityViewProps> = ({
             ? 'border-emerald-500/50 shadow-[0_0_20px_rgba(16,185,129,0.2)] hover:border-emerald-400'
             : 'border-amber-500/50 shadow-[0_0_20px_rgba(245,158,11,0.2)] hover:border-amber-400';
         pulseBg = isGltLane ? 'bg-sky-400' : isEngineLane ? 'bg-emerald-400' : 'bg-amber-400';
-        statusText = isGltLane ? 'IN LEAK TESTING' : 'IN DYNODYN PERFORMANCE RUN';
+        statusText = isGltLane ? 'GLT QUEUE' : 'ASSIGNED FOR PERFORMANCE';
         statusTextColor = isGltLane ? 'text-sky-300' : isEngineLane ? 'text-emerald-300' : 'text-amber-300';
       }
     }

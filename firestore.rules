@@ -1,32 +1,307 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /jobOrders/{joId} {
-      allow read, write: if true;
+    function passwordUser() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password';
     }
 
-    match /testingAttempts/{attemptId} {
-      allow read, write: if true;
+    function staff() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
     }
 
-    match /mriRecords/{mriId} {
-      allow read, write: if true;
+    function validProfile(profile) {
+      return profile.active == true && profile.role in ['operator', 'supervisor', 'qaMaster', 'admin'] &&
+        text(profile.displayName, 1, 120) && profile.stationCodes is list;
     }
 
-    match /checksheetTemplates/{templateId} {
-      allow read, write: if true;
+    function activeStaff() {
+      return passwordUser() && validProfile(staff());
     }
 
-    match /workstations/{stationId} {
-      allow read, write: if true;
+    function allowedRole(profile, roles) {
+      return validProfile(profile) && profile.role in roles;
     }
 
-    match /auditEvents/{eventId} {
-      allow read, write: if true;
+    function roleIn(roles) {
+      return passwordUser() && allowedRole(staff(), roles);
     }
 
-    match /systemConfig/{configId} {
-      allow read, write: if true;
+    function text(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    function only(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    function orderPath(id) {
+      return /databases/$(database)/documents/jobOrders/$(id);
+    }
+
+    function attemptPath(id) {
+      return /databases/$(database)/documents/testingAttempts/$(id);
+    }
+
+    function mriPath(id) {
+      return /databases/$(database)/documents/mriRecords/$(id);
+    }
+
+    function stationKey(code) {
+      return 'ws-' + code.lower();
+    }
+
+    function station(code) {
+      let id = stationKey(code);
+      return get(/databases/$(database)/documents/workstations/$(id)).data;
+    }
+
+    function template(id) {
+      return get(/databases/$(database)/documents/checksheetTemplates/$(id)).data;
+    }
+
+    function stationMatches(definition, code, name, group, categories) {
+      return definition.code == code && definition.name == name &&
+        definition.category in categories && group in definition.compatibleGroups &&
+        definition.status != 'Maintenance';
+    }
+
+    function validStation(code, name, group, categories) {
+      return code is string && code.matches('^[A-Z0-9-]{1,32}$') &&
+        stationMatches(station(code), code, name, group, categories);
+    }
+
+    function workflowAdvance() {
+      return request.resource.data.updatedAt == request.time &&
+        request.resource.data.workflowVersion == resource.data.get('workflowVersion', 0) + 1;
+    }
+
+    function orderCreation(id, data) {
+      return roleIn(['operator', 'supervisor', 'admin']) &&
+        data.keys().hasOnly([
+          'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
+          'notes', 'status', 'gltStatus', 'performanceStatus', 'assignedStation', 'assignedStationCode',
+          'queueOrder', 'priority', 'createdBy', 'workflowVersion', 'gltAttempts', 'performanceAttempts',
+          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt'
+        ]) &&
+        id.matches('^[A-Z0-9][A-Z0-9_-]{0,63}$') && data.id == id && data.joNumber == id &&
+        data.group in ['Engine', 'Power Train'] &&
+        text(data.componentName, 1, 120) && text(data.model, 1, 120) && text(data.serialNumber, 1, 120) &&
+        text(data.customer, 0, 160) && text(data.assembler, 0, 160) && text(data.notes, 0, 4000) &&
+        data.status == 'In GLT' && data.gltStatus == 'Pending' && data.performanceStatus == 'Waiting' &&
+        data.assignedStation == null && data.assignedStationCode == null && data.queueOrder == 99 &&
+        data.priority in ['Normal', 'Urgent'] && data.createdBy == request.auth.uid &&
+        data.workflowVersion == 0 && data.gltAttempts == 0 && data.performanceAttempts == 0 &&
+        data.lastAttemptId == null && data.openMriId == null &&
+        data.receiveDate == request.time && data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function dispatch(before, after) {
+      return before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
+        only(['assignedStation', 'assignedStationCode', 'queueOrder', 'workflowVersion', 'updatedAt']) &&
+        after.queueOrder is int && after.queueOrder >= 1 && after.queueOrder <= 999 &&
+        validStation(after.assignedStationCode, after.assignedStation, before.group,
+          ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
+    }
+
+    function linkedMri(id, joId) {
+      return !exists(mriPath(id)) && getAfter(mriPath(id)).data.joId == joId &&
+        getAfter(mriPath(id)).data.status == 'Open';
+    }
+
+    function gateOutcome(attempt, mriId, job) {
+      return (attempt.overallResult == 'NG' && job.status == 'MRI Review' && job.openMriId == mriId &&
+          linkedMri(mriId, attempt.joId)) ||
+        (attempt.overallResult == 'GOOD' && job.openMriId == null &&
+          job.status == (attempt.testType == 'GLT' ? 'In Performance' : 'Done'));
+    }
+
+    function gltTransition(before, after, attempt, name) {
+      return before.status == 'In GLT' && before.gltStatus == 'Pending' &&
+        only(['status', 'gltStatus', 'gltInspector', 'gltFinishDate', 'gltAttempts',
+          'lastAttemptId', 'openMriId', 'workflowVersion', 'updatedAt']) &&
+        after.gltStatus == attempt.overallResult && after.gltInspector == name &&
+        after.gltAttempts == before.get('gltAttempts', 0) + 1 && attempt.attemptNumber == after.gltAttempts &&
+        (attempt.overallResult == 'GOOD'
+          ? after.gltFinishDate == request.time
+          : after.get('gltFinishDate', null) == before.get('gltFinishDate', null));
+    }
+
+    function performanceTransition(before, after, attempt, name) {
+      return before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
+        before.performanceStatus in ['Waiting', 'Ongoing'] && before.assignedStationCode == attempt.stationCode &&
+        only(['status', 'performanceStatus', 'perfTester', 'perfFinishDate', 'completedAt', 'performanceAttempts',
+          'lastAttemptId', 'openMriId', 'workflowVersion', 'updatedAt']) &&
+        after.performanceStatus == attempt.overallResult && after.perfTester == name &&
+        after.performanceAttempts == before.get('performanceAttempts', 0) + 1 &&
+        attempt.attemptNumber == after.performanceAttempts &&
+        (attempt.overallResult == 'GOOD'
+          ? after.completedAt == request.time && after.perfFinishDate == request.time
+          : after.get('completedAt', null) == before.get('completedAt', null) &&
+            after.get('perfFinishDate', null) == before.get('perfFinishDate', null));
+    }
+
+    function linkedAttemptTransition(joId, before, after, name) {
+      let id = after.lastAttemptId;
+      let attempt = getAfter(attemptPath(id)).data;
+      return !exists(attemptPath(id)) &&
+        attempt.id == id && attempt.joId == joId && attempt.operatorUid == request.auth.uid &&
+        gateOutcome(attempt, id, after) &&
+        ((attempt.testType == 'GLT' && gltTransition(before, after, attempt, name)) ||
+         (attempt.testType == 'Performance' && performanceTransition(before, after, attempt, name)));
+    }
+
+    function reopenForRetest(joId, before, after) {
+      let id = before.openMriId;
+      let mri = get(mriPath(id)).data;
+      let resolved = getAfter(mriPath(id)).data;
+      return before.lastAttemptId == id &&
+        after.openMriId == null && mri.joId == joId && mri.status in ['Open', 'In Progress'] &&
+        resolved.status == 'Resolved' && resolved.resolvedAt == request.time &&
+        ((mri.mriType == 'MRI-A' && before.gltStatus == 'NG' && after.status == 'In GLT' && after.gltStatus == 'Pending' &&
+          only(['status', 'gltStatus', 'openMriId', 'workflowVersion', 'updatedAt'])) ||
+         (mri.mriType == 'MRI-B' && before.performanceStatus == 'NG' && after.status == 'In Performance' &&
+          after.performanceStatus == 'Waiting' &&
+          only(['status', 'performanceStatus', 'openMriId', 'workflowVersion', 'updatedAt'])));
+    }
+
+    function updateOrder(joId, profile) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let attemptId = after.get('lastAttemptId', null);
+      return validProfile(profile) &&
+        (profile.role == 'operator'
+          ? before.get('openMriId', null) == null && text(attemptId, 1, 128) &&
+            attemptId != before.get('lastAttemptId', null) && linkedAttemptTransition(joId, before, after, profile.displayName)
+          : profile.role in ['supervisor', 'admin'] &&
+            (before.status == 'MRI Review'
+              ? text(before.get('openMriId', null), 1, 128) && reopenForRetest(joId, before, after)
+              : dispatch(before, after)));
+    }
+
+    function gltMeasurement(data, key) {
+      let measurement = data.measurements[key];
+      return measurement is map && measurement.keys().hasOnly(['value', 'result']) && measurement.value is bool &&
+        (measurement.value
+          ? measurement.result == 'GOOD' && !(key in data.failedParameters)
+          : measurement.result == 'NG' && key in data.failedParameters);
+    }
+
+    function gltAttempt(data, job) {
+      return job.status == 'In GLT' && job.gltStatus == 'Pending' &&
+        data.templateId == null && data.templateVersion == null &&
+        data.measurements.keys().hasOnly(['fuel', 'water', 'combustion', 'lubrication']) &&
+        data.failedParameters.hasOnly(['fuel', 'water', 'combustion', 'lubrication']) &&
+        gltMeasurement(data, 'fuel') && gltMeasurement(data, 'water') &&
+        gltMeasurement(data, 'combustion') && gltMeasurement(data, 'lubrication') &&
+        validStation(data.stationCode, data.stationName, job.group, ['GLT Inspection Gates']);
+    }
+
+    function performanceAttempt(data, job) {
+      return job.status == 'In Performance' && job.gltStatus == 'GOOD' &&
+        job.assignedStationCode == data.stationCode && text(data.templateId, 1, 128) &&
+        template(data.templateId).group == job.group &&
+        template(data.templateId).version == data.templateVersion &&
+        validStation(data.stationCode, data.stationName, job.group,
+          ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
+    }
+
+    function createAttempt(id, data, profile) {
+      let before = get(orderPath(data.joId)).data;
+      let after = getAfter(orderPath(data.joId)).data;
+      return allowedRole(profile, ['operator']) &&
+        data.keys().hasOnly(['id', 'joId', 'joNumber', 'testType', 'attemptNumber', 'stationCode', 'stationName',
+          'operatorUid', 'operator', 'measurements', 'overallResult', 'failedParameters', 'notes', 'createdAt',
+          'templateId', 'templateVersion']) &&
+        data.id == id && data.joNumber == before.joNumber &&
+        data.operatorUid == request.auth.uid && data.operator == profile.displayName &&
+        data.stationCode in profile.stationCodes && data.createdAt == request.time &&
+        data.attemptNumber is int && data.attemptNumber > 0 &&
+        data.measurements is map && data.measurements.size() > 0 && data.measurements.size() <= 150 &&
+        data.failedParameters is list && data.failedParameters.size() <= 150 && text(data.notes, 0, 4000) &&
+        ((data.overallResult == 'GOOD' && data.failedParameters.size() == 0) ||
+         (data.overallResult == 'NG' && data.failedParameters.size() > 0 &&
+           (data.measurements.keys().hasAll(data.failedParameters) ||
+             (data.testType == 'Performance' && data.failedParameters == ['Operator review'] && text(data.notes, 1, 4000))))) &&
+        after.lastAttemptId == id && before.get('lastAttemptId', null) != id &&
+        after.updatedAt == request.time &&
+        ((data.testType == 'GLT' && gltAttempt(data, before)) ||
+         (data.testType == 'Performance' && performanceAttempt(data, before)));
+    }
+
+    function openMri(id, data, profile) {
+      let attempt = getAfter(attemptPath(id)).data;
+      let job = getAfter(orderPath(data.joId)).data;
+      return allowedRole(profile, ['operator']) &&
+        data.keys().hasOnly(['id', 'attemptId', 'joId', 'joNumber', 'componentName', 'model', 'mriType',
+          'failedParameters', 'findings', 'pic', 'openedBy', 'status', 'createdAt']) &&
+        data.id == id && data.attemptId == id && data.joNumber == job.joNumber &&
+        data.componentName == job.componentName && data.model == job.model &&
+        data.openedBy == request.auth.uid && data.pic == profile.displayName &&
+        data.status == 'Open' && data.createdAt == request.time && text(data.findings, 1, 4000) &&
+        attempt.joId == data.joId && attempt.createdAt == request.time && attempt.overallResult == 'NG' &&
+        attempt.failedParameters == data.failedParameters && !exists(attemptPath(id)) &&
+        data.mriType == (attempt.testType == 'GLT' ? 'MRI-A' : 'MRI-B') &&
+        job.status == 'MRI Review' && job.openMriId == id && job.lastAttemptId == id;
+    }
+
+    function resolveMri(id, before, after, profile) {
+      let jobBefore = get(orderPath(before.joId)).data;
+      let jobAfter = getAfter(orderPath(before.joId)).data;
+      return allowedRole(profile, ['supervisor', 'admin']) && before.status in ['Open', 'In Progress'] &&
+        only(['status', 'correctiveAction', 'approvedBy', 'approvedByUid', 'resolvedAt']) &&
+        after.status == 'Resolved' && after.resolvedAt == request.time &&
+        text(after.correctiveAction, 1, 4000) && after.approvedByUid == request.auth.uid &&
+        after.approvedBy == profile.displayName &&
+        jobBefore.status == 'MRI Review' && jobBefore.openMriId == id && jobBefore.lastAttemptId == id &&
+        jobAfter.openMriId == null && jobAfter.updatedAt == request.time;
+    }
+
+    match /staff/{uid} {
+      allow get: if passwordUser() && request.auth.uid == uid;
+    }
+
+    match /jobOrders/{id} {
+      allow read: if activeStaff();
+      allow create: if orderCreation(id, request.resource.data);
+      allow update: if passwordUser() && resource.data.status != 'Done' && workflowAdvance() && updateOrder(id, staff());
+    }
+
+    match /testingAttempts/{id} {
+      allow get: if activeStaff();
+      allow list: if activeStaff() && request.query.limit <= 50;
+      allow create: if passwordUser() && createAttempt(id, request.resource.data, staff());
+    }
+
+    match /mriRecords/{id} {
+      allow read: if activeStaff();
+      allow create: if passwordUser() && openMri(id, request.resource.data, staff());
+      allow update: if passwordUser() && resolveMri(id, resource.data, request.resource.data, staff());
+    }
+
+    match /checksheetTemplates/{id} {
+      allow read: if activeStaff();
+      allow create: if roleIn(['qaMaster', 'admin']) &&
+        request.resource.data.keys().hasOnly(['id', 'categoryKey', 'title', 'group', 'modelFamilies', 'sections', 'version', 'updatedAt']) &&
+        request.resource.data.id == id && request.resource.data.updatedAt == request.time &&
+        text(request.resource.data.categoryKey, 1, 120) && text(request.resource.data.title, 1, 250) &&
+        text(request.resource.data.version, 1, 64) && request.resource.data.group in ['Engine', 'Power Train'] &&
+        request.resource.data.modelFamilies is list && request.resource.data.sections is list &&
+        request.resource.data.sections.size() > 0;
+    }
+
+    match /workstations/{id} {
+      allow read: if activeStaff();
+      allow create: if roleIn(['admin']) &&
+        request.resource.data.keys().hasOnly(['id', 'code', 'name', 'category', 'roleTag', 'description', 'compatibleGroups', 'status']) &&
+        request.resource.data.id == id && request.resource.data.code.matches('^[A-Z0-9-]{1,32}$') &&
+        stationKey(request.resource.data.code) == id &&
+        text(request.resource.data.name, 1, 120) && text(request.resource.data.roleTag, 1, 120) &&
+        text(request.resource.data.description, 1, 500) &&
+        request.resource.data.category in ['Command & Governance', 'GLT Inspection Gates',
+          'Engine Dynamometer Bays', 'Power Train & Bench Stations'] &&
+        request.resource.data.compatibleGroups is list && request.resource.data.compatibleGroups.size() > 0 &&
+        request.resource.data.compatibleGroups.hasOnly(['Engine', 'Power Train']) &&
+        request.resource.data.status == 'Idle';
     }
 
     match /{document=**} {

@@ -5,16 +5,16 @@ import {
   Clock, 
   X, 
   Check, 
-  Camera, 
   CheckCircle2,
   AlertTriangle
 } from 'lucide-react';
-import { JobOrder } from '../types';
+import { JobOrder, Workstation } from '../types';
 import { calculateAging, formatFirestoreTimestamp, submitGltInspection } from '../services/db';
 
 interface GltGateViewProps {
   jobOrders: JobOrder[];
-  activeOperatorName: string;
+  currentStation: Workstation;
+  canSubmit: boolean;
   onOpenNewJo: () => void;
   selectedJoForGlt: JobOrder | null;
   onSelectJoForGlt: (jo: JobOrder | null) => void;
@@ -22,7 +22,8 @@ interface GltGateViewProps {
 
 export const GltGateView: React.FC<GltGateViewProps> = ({
   jobOrders,
-  activeOperatorName,
+  currentStation,
+  canSubmit,
   onOpenNewJo,
   selectedJoForGlt,
   onSelectJoForGlt,
@@ -30,17 +31,23 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Checksheet form state matching Screenshot 18
-  const [checks, setChecks] = useState<Record<string, boolean | null>>({
+  const [checks, setChecks] = useState<Record<'fuel' | 'water' | 'combustion' | 'lubrication', boolean | null>>({
     fuel: null,
     water: null,
     combustion: null,
     lubrication: null,
   });
-  const [decision, setDecision] = useState<'GOOD' | 'NG' | null>(null);
   const [notes, setNotes] = useState('');
-  const [evidencePhoto, setEvidencePhoto] = useState<string | null>(
-    '/public/assets/aistudio/Screenshot__18__028f6f33.png'
-  );
+  const [error, setError] = useState('');
+  const [fuel, water, combustion, lubrication] = [checks.fuel, checks.water, checks.combustion, checks.lubrication];
+  const filledCount = Object.values(checks).filter((value) => value !== null).length;
+  const decision = filledCount === 4 ? (Object.values(checks).every(Boolean) ? 'GOOD' : 'NG') : null;
+  const isFormComplete = decision !== null;
+
+  function canTest(job: JobOrder) {
+    return canSubmit && currentStation.category === 'GLT Inspection Gates' &&
+      currentStation.status !== 'Maintenance' && currentStation.compatibleGroups.includes(job.group);
+  }
 
   const gltQueue = jobOrders
     .filter((jo) => jo.status === 'In GLT')
@@ -58,58 +65,32 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
       combustion: null,
       lubrication: null,
     });
-    setDecision(null);
     setNotes('');
+    setError('');
   };
 
-  const handleToggleCheck = (key: string, val: boolean) => {
-    const updated = { ...checks, [key]: val };
-    setChecks(updated);
+  function handleToggleCheck(key: keyof typeof checks, value: boolean) {
+    setChecks((previous) => ({ ...previous, [key]: value }));
+  }
 
-    // Auto set decision suggestion
-    const anyNg = Object.values(updated).some((v) => v === false);
-    if (anyNg) {
-      setDecision('NG');
-    } else {
-      const allGood = Object.values(updated).every((v) => v === true);
-      if (allGood) setDecision('GOOD');
-    }
-  };
-
-  const handleSubmitChecksheet = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedJoForGlt || !decision) return;
-
+  async function handleSubmitChecksheet(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selectedJoForGlt || !canTest(selectedJoForGlt) ||
+        fuel === null || water === null || combustion === null || lubrication === null) return;
+    setError('');
     setIsSubmitting(true);
     try {
-      // Map nulls to boolean fallback
-      const finalChecks: Record<string, boolean> = {
-        fuel: checks.fuel ?? true,
-        water: checks.water ?? true,
-        combustion: checks.combustion ?? true,
-        lubrication: checks.lubrication ?? true,
-      };
-
       await submitGltInspection({
-        joId: selectedJoForGlt.id,
-        joNumber: selectedJoForGlt.joNumber,
-        operator: activeOperatorName || 'Rina',
-        overallResult: decision,
-        checks: finalChecks,
-        notes,
-        photoUrl: evidencePhoto || undefined,
+        joId: selectedJoForGlt.id, workflowVersion: selectedJoForGlt.workflowVersion ?? 0,
+        stationCode: currentStation.code, checks: { fuel, water, combustion, lubrication }, notes,
       });
-
       onSelectJoForGlt(null);
-    } catch (err) {
-      alert(`Error submitting GLT checksheet: ${err instanceof Error ? err.message : String(err)}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const filledCount = Object.values(checks).filter((v) => v !== null).length;
-  const isFormComplete = filledCount === 4 && decision !== null;
+  }
 
   return (
     <div className="space-y-6">
@@ -215,6 +196,8 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
               <div className="mt-6">
                 <button
                   onClick={() => handleOpenChecksheet(job)}
+                  disabled={!canTest(job)}
+                  title={canTest(job) ? undefined : 'Select an authorized GLT station for this job order'}
                   className="w-full py-2.5 px-4 bg-black hover:bg-neutral-800 text-white text-xs font-semibold rounded-lg transition-colors"
                 >
                   Execute Checksheet
@@ -442,7 +425,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
                   {/* Good Option */}
                   <button
                     type="button"
-                    onClick={() => setDecision('GOOD')}
+                    disabled
                     className={`p-4 rounded-xl border text-left transition-all flex items-start gap-3.5 ${
                       decision === 'GOOD'
                         ? 'bg-emerald-50/60 border-emerald-500 ring-2 ring-emerald-500/20'
@@ -467,7 +450,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
                   {/* Not Good Option */}
                   <button
                     type="button"
-                    onClick={() => setDecision('NG')}
+                    disabled
                     className={`p-4 rounded-xl border text-left transition-all flex items-start gap-3.5 ${
                       decision === 'NG'
                         ? 'bg-red-50/60 border-red-500 ring-2 ring-red-500/20'
@@ -506,30 +489,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
                 />
               </div>
 
-              {/* Foto Bukti Fisik / Evidence Pemeriksaan */}
-              <div>
-                <div className="flex items-center gap-1 text-xs font-medium text-slate-900 mb-1">
-                  <Camera className="w-4 h-4 text-slate-500" />
-                  <span>Foto Bukti Fisik / Evidence Pemeriksaan <span className="text-red-500 font-bold">* (Min. 1 Foto)</span></span>
-                </div>
-                <p className="text-[11px] text-slate-500 mb-2">
-                  Capture foto bukti produk/komponen sebelum submit. Bisa melampirkan lebih dari 1 foto.
-                </p>
-
-                <div className="p-4 border border-slate-200 rounded-xl bg-slate-50/50 flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-slate-200 flex items-center justify-center text-slate-600 shrink-0">
-                    <Camera className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-semibold text-slate-900 block">
-                      Evidence_GLT_2410007283.jpg
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      Captured at GLT Inspection Bay • Watermarked
-                    </span>
-                  </div>
-                </div>
-              </div>
+              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
               {/* Modal Footer Controls (Matches Screenshot 18) */}
               <div className="pt-4 border-t border-slate-200 flex items-center justify-between">
@@ -557,7 +517,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isFormComplete}
+                    disabled={isSubmitting || !isFormComplete || !canTest(selectedJoForGlt)}
                     className={`px-5 py-2 text-xs font-semibold rounded-lg transition-colors shadow-2xs ${
                       isFormComplete && !isSubmitting
                         ? 'bg-neutral-800 hover:bg-neutral-900 text-white cursor-pointer'
