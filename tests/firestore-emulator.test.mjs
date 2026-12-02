@@ -597,3 +597,62 @@ test('report listeners exclude UAT before query caps and signal truncated operat
     assert.equal(joined.length, kpiPageSize);
   } finally { stop?.(); }
 }, 20000);
+
+test('certificate reads completed approved first-pass and retest attempts with staff-only access', async () => {
+  const { loadCertificateEvidence } = await import('../src/services/certificate.ts');
+  const productId = 'pm-engine-hd7857-engineassy';
+  const product = await read(admin.db, 'catalogProducts', productId);
+
+  async function createAndFinish(id, retest) {
+    await operator.workflow.createJobOrder({ ...registration(id), productId, componentName: product.component, model: product.unitModel });
+    const test = async (testType, stationCode, workflowVersion, ng = false) => {
+      const input = { joId: id, testType, stationCode, workflowVersion };
+      await operator.workflow.startTest(input);
+      const revisionId = (await job(id)).activeTest.sheetRevisionId;
+      const sheet = await read(admin.db, 'sheetRevisions', revisionId);
+      const answers = Object.fromEntries(sheet.fields.map((field) => [field.id,
+        field.kind === 'number' ? field.min ?? field.max ?? 0 : 'GOOD']));
+      if (ng) {
+        const field = sheet.fields.find((candidate) => candidate.kind === 'number');
+        answers[field.id] = field.min !== null ? field.min - 1 : field.max + 1;
+      }
+      await operator.workflow.submitDigital({ ...input, workflowVersion: workflowVersion + 1, revisionId, answers, notes: 'Local verification' });
+    };
+    await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, id), /completed/);
+    await test('GLT', 'GLT-E', 0);
+    await supervisor.workflow.allocateWorkstation({ joId: id, workflowVersion: 2, stationCode: 'D1', queueOrder: 1 });
+    await test('Performance', 'D1', 3, retest);
+    if (retest) {
+      await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, id), /completed/);
+      await supervisor.workflow.authorizeRetest({ joId: id, workflowVersion: 5, correctiveAction: 'Local retest verification' });
+      await test('Performance', 'D1', 6);
+    }
+    const result = await loadCertificateEvidence(supervisor.db, supervisor.uid, id);
+    assert.equal(result.mode, retest ? 'GOOD after retest' : 'First-pass GOOD');
+    assert.equal(result.history.length, retest ? 2 : 1);
+    assert.equal(result.final.id, (await job(id)).lastAttemptId);
+    assert.equal(result.final.sheetRevisionId, result.sheet.id);
+    assert.equal(result.final.operatorUid, operator.uid);
+    assert.ok(result.leadTimeMs >= 0);
+    return result;
+  }
+
+  const legacyId = 'CERT-BROWSER-LEGACY';
+  const fixture = await fetch(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/jobOrders/${legacyId}`, {
+    method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: {
+      id: { stringValue: legacyId }, joNumber: { stringValue: legacyId }, status: { stringValue: 'Done' },
+      group: { stringValue: 'Engine' }, componentName: { stringValue: 'Legacy engine' }, model: { stringValue: 'Legacy' },
+      assembler: { stringValue: '' }, performanceStatus: { stringValue: 'GOOD' }, gltStatus: { stringValue: 'GOOD' },
+      completedAt: { timestampValue: new Date().toISOString() },
+    } }),
+  });
+  assert.ok(fixture.ok, await fixture.text());
+  await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, legacyId), /no linked final attempt/);
+  const first = await createAndFinish('CERT-BROWSER-FIRST', false);
+  await createAndFinish('CERT-BROWSER-RETEST', true);
+  await assert.rejects(loadCertificateEvidence(unprovisioned.db, unprovisioned.uid, first.joNumber), /active operational/);
+  await assert.rejects(loadCertificateEvidence(inactive.db, inactive.uid, first.joNumber), /active operational/);
+  await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, 'UAT-EXAMPLE'), /excluded/);
+  await denied(getDocFromServer(doc(visitor.db, 'testingAttempts', first.final.id)));
+}, 30000);
