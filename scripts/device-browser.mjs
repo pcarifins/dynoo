@@ -1,3 +1,4 @@
+import { pinHarness } from './pin-emulator.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
@@ -64,6 +65,7 @@ try {
   const page=await context.newPage();
   await write('systemConfig/manualAccess',{enabled:{booleanValue:true}});
   await page.goto(browserOrigin);
+  await page.getByRole('button',{name:'Administrator email/password sign-in'}).click();
   await page.getByRole('button',{name:'Request staging device access'}).click();
   const uid=await page.locator('code').innerText();
   assert.equal(await page.getByRole('button',{name:'JO Pipeline'}).count(),0);
@@ -97,4 +99,21 @@ try {
   assert.equal(await page.locator('code').innerText(),uid);
   assert.equal(await page.getByRole('button',{name:'JO Pipeline'}).count(),0);
   console.log('PASS staging device registration, explicit UID grant, scoped history, persistent session, bounded outage recovery and live revocation');
+  const harness=await pinHarness();
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  await context.route('**/api/pin',async route=>{
+    const response=await harness.invoke(route.request().postDataJSON());
+    await route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
+  });
+  await page.getByRole('button',{name:'monitoring',exact:true}).click();
+  await page.getByLabel('Role PIN').fill(harness.env.PIN_MONITORING);
+  await page.getByRole('button',{name:'Enter Workspace'}).click();
+  await page.getByText('Connected · synced',{exact:true}).waitFor();
+  await page.reload();
+  await page.getByText('Connected · synced',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'JO Pipeline'}).click();
+  assert.equal(await page.getByRole('button',{name:/receive new/i}).count(),0);
+  await harness.write('systemConfig/pinAccess',{...harness.fields,enabled:{booleanValue:false}});
+  await page.getByText(/PIN access is closed/).waitFor();
+  console.log('PASS PIN entry, automatic browser grant, read-only monitoring, reload and global revocation');
 } finally {await browser.close(); await server.close(); rmSync(scratch,{recursive:true,force:true});}

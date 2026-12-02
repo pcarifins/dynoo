@@ -1,3 +1,4 @@
+import {pinHarness} from './pin-emulator.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -26,7 +27,7 @@ async function actor(password = false) {
   connectFirestoreEmulator(db, '127.0.0.1', 49111);
   apps.push({app,db});
   const {user} = password ? await createUserWithEmailAndPassword(auth, 'acceptance@example.test',crypto.randomUUID()) : await signInAnonymously(auth);
-  return {uid:user.uid, db, flow:createWorkflow(db,user.uid)};
+  return {user,uid:user.uid, db, flow:createWorkflow(db,user.uid)};
 }
 async function write(path, fields) {
   const response = await fetch('http://' + endpoint + '/v1/projects/' + projectId + '/databases/(default)/documents/' + path, {
@@ -41,7 +42,8 @@ async function grant(actor,role,stations=[],expires=Date.now()+3600000) {
 const denied = (promise) => assert.rejects(promise,{code:'permission-denied'});
 test('authorized devices complete shared TEST orders, reconcile live metrics and lose access on expiry or revocation', async () => {
  try {
-  const admin = await actor(true), operator = await actor(), supervisor = await actor();
+  const admin = await actor(true);
+  let operator = await actor(), supervisor = await actor();
   await grant(admin,'admin');
   await admin.flow.initializeMasterData();
   const list = () => getDocsFromServer(collection(operator.db,'workstations'));
@@ -72,7 +74,12 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await finish('Performance','D1','GOOD');
   await denied(setDoc(doc(operator.db,'systemConfig','coreTrial'),{enabled:true}));
   await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
-  await grant(operator,'operator',['GLT-E','GLT-PT','D1','TB1']);
+  const harness=await pinHarness();
+  operator=await actor(); supervisor=await actor();
+  for(const [role,client] of [['operator',operator],['supervisor',supervisor]]) {
+    const response=await harness.invoke({role,pin:harness.env['PIN_'+role.toUpperCase()],idToken:await client.user.getIdToken()});
+    assert.equal(response.status,200,await response.text());
+  }
   for (const [group,joId,glt,station] of [['Engine','ACTUAL-123','GLT-E','D1'],['Power Train','DUMMY-456','GLT-PT','TB1']]) {
     const order={group,joNumber:joId,model:'Trial',componentName:group,serialNumber:'',priority:'Normal'};
     await operator.flow.createJobOrder(order);

@@ -86,7 +86,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span>JO Pipeline</span>
           </button>
 
-          {staffRole !== 'qaMaster' && (
+          {(staffRole === 'supervisor' || staffRole === 'admin') && (
           <button
             onClick={() => onSelectView('supervisor')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
@@ -100,7 +100,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           )}
 
-          <button
+          {(staffRole === 'supervisor' || staffRole === 'admin') && <button
             onClick={() => onSelectView('retest')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
               currentView === 'retest'
@@ -114,9 +114,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {urgentCount}
               </span>
             )}
-          </button>
+          </button>}
 
-          {staffRole !== 'supervisor' && (
+          {(staffRole === 'qaMaster' || staffRole === 'admin') && (
           <button
             onClick={() => onSelectView('qamaster')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${

@@ -6,7 +6,7 @@ export type JobOrderStatus = 'In GLT' | 'In Performance' | 'Done' | 'MRI Review'
 
 export type GateResult = 'Pending' | 'GOOD' | 'NG';
 
-export type StaffRole = 'operator' | 'supervisor' | 'qaMaster' | 'admin';
+export type StaffRole = 'operator' | 'supervisor' | 'qaMaster' | 'admin' | 'monitoring';
 
 export interface StaffProfile {
   role: StaffRole;

@@ -11,7 +11,7 @@
     "lint": "tsc --noEmit",
     "test": "node --import tsx --test tests/firebase-config.test.mjs",
     "test:emulator": "npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec --project demo-dynodyn-phase1 --only auth,firestore \"node --import tsx --test --test-force-exit tests/*.test.mjs\"",
-    "test:devices": "npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec --project dynodyn-staging --only auth,firestore \"node --import tsx --test --test-force-exit scripts/manual-session.test.mjs && node scripts/device-browser.mjs\"",
+    "test:devices": "npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec --project dynodyn-staging --only auth,firestore \"node --import tsx --test --test-force-exit scripts/manual-session.test.mjs && node --test scripts/pin.test.mjs && node scripts/device-browser.mjs\"",
     "test:browser": "npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec --project demo-dynodyn-phase1 --only auth,firestore \"node --import tsx --test --test-force-exit tests/*.test.mjs && node scripts/browser.mjs\""
   },
   "dependencies": {

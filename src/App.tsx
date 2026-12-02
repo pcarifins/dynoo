@@ -49,6 +49,15 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
   const [accessRetry, setAccessRetry] = useState(0);
   const [windowOpen, setWindowOpen] = useState(false);
   const [expiry, setExpiry] = useState(0);
+  const [pinRole, setPinRole] = useState('');
+  const [pinUid, setPinUid] = useState('');
+  const [pinWindow, setPinWindow] = useState('');
+  useEffect(() => {
+    setPinWindow('');
+    if (!user || user.uid !== pinUid) return;
+    return onSnapshot(doc(db,'systemConfig','pinAccess'), {includeMetadataChanges:true}, snap =>
+      setPinWindow(!snap.metadata.fromCache && snap.data()?.enabled === true ? user.uid : ''), () => setPinWindow(''));
+  }, [db,user,pinUid,accessRetry]);
   const manual = !!user?.isAnonymous;
   useEffect(() => {
     setWindowOpen(false);
@@ -136,13 +145,15 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
         setReconnecting(false);
         const raw = snapshot.data();
         const staged = user.isAnonymous;
+        setPinRole(staged && raw?.pinIssued && raw.active && ['operator','supervisor','monitoring'].includes(raw.role) ? raw.role : '');
+        setPinUid(staged && raw?.pinIssued === true ? user.uid : '');
         const validSession = staged ? manualStaging() && raw?.manualOnly === true &&
-          ['operator','supervisor'].includes(raw.role) && raw.expiresAt instanceof Timestamp &&
+          (raw.pinIssued ? ['operator','supervisor','monitoring'] : ['operator','supervisor']).includes(raw.role) && raw.expiresAt instanceof Timestamp &&
           raw.expiresAt.toMillis() > Date.now() : raw?.manualOnly !== true;
         setExpiry(staged && validSession ? raw!.expiresAt.toMillis() : 0);
         const profile = !validSession || raw?.uatOnly === true ? null : readStaffProfile(raw);
         setAccess(profile ? { uid: user.uid, profile } : null);
-        setAccessError(profile ? '' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
+        setAccessError(profile ? '' : raw?.pinIssued && raw.expiresAt?.toMillis?.() <= Date.now() ? 'Session expired. Sign out and enter the role PIN again.' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
       }, failed);
     }
     listen();
@@ -171,14 +182,17 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
       <p>Checking your session…</p>}
   </AccessPage>;
   if (!user) return <StaffSignIn auth={auth} sessionError={sessionError} />;
-  if (!access || access.uid !== user.uid || (manual && (!windowOpen || !expiry || !online))) {
+  if (pinUid === user.uid && pinRole && !expiry && windowOpen && pinWindow === user.uid && online) {
+    return <StaffSignIn auth={auth} sessionError={sessionError} renewRole={pinRole} />;
+  }
+  if (!access || access.uid !== user.uid || (manual && (!windowOpen || (pinUid === user.uid && pinWindow !== user.uid) || !expiry || !online))) {
     return (
       <AccessPage>
         <p role="status">{!online ? 'Offline' : reconnecting ? 'Reconnecting' : accessError ? 'Connection check ended' : 'Connecting'}</p>
         <p role={accessError || !online ? 'alert' : undefined}>{!online ? 'You are offline. Restore your connection to verify staff access.' :
-          accessError || (manual && access && !windowOpen ? 'The staging test window is closed or has not been confirmed by Firestore.' :
+          accessError || (pinUid === user.uid && pinWindow !== user.uid ? 'PIN access is closed or awaiting confirmation.' : manual && access && !windowOpen ? 'The staging test window is closed or has not been confirmed by Firestore.' :
             manual && access && !expiry ? 'This device grant expired. Contact your staging administrator.' : 'Verifying staff access with Firestore…')}</p>
-        {manual && <p className="break-all text-sm">Device UID <code>{user.uid}</code>. Ask the staging project administrator to authorize this device, enable the test window and check its expiry.</p>}
+        {manual && pinUid !== user.uid && <p className="break-all text-sm">Device UID <code>{user.uid}</code>. Ask the staging project administrator to authorize this device, enable the test window and check its expiry.</p>}
         <div className="flex gap-4 text-sm font-semibold">
           <button onClick={endSession}>Sign out</button>
           <button disabled={!online} onClick={reconnect}>Reconnect</button>

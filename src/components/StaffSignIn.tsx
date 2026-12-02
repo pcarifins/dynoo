@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { initializeAuth, inMemoryPersistence, updateCurrentUser, connectAuthEmulator, browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
 import { manualStaging } from '../services/deployment';
 import { connectionDeadline } from '../services/connection';
 
@@ -14,7 +15,10 @@ export function AccessPage({ children }: { children: ReactNode }) {
   );
 }
 
-export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: string }) {
+export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; sessionError: string; renewRole?: string }) {
+  const [role, setRole] = useState(renewRole || 'operator');
+  const [pin, setPin] = useState('');
+  const [named, setNamed] = useState(!manualStaging());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -26,6 +30,27 @@ export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: 
     const timer = window.setTimeout(() => setSlow(true), connectionDeadline);
     return () => window.clearTimeout(timer);
   }, [submitting]);
+
+  async function submitPin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true); setSlow(false); setError('');
+    const app = initializeApp(auth.app.options, 'pin-' + crypto.randomUUID());
+    try {
+      const temporary = initializeAuth(app,{persistence:inMemoryPersistence});
+      if (auth.emulatorConfig) connectAuthEmulator(temporary, auth.emulatorConfig.protocol+'://'+auth.emulatorConfig.host+':'+auth.emulatorConfig.port);
+      const user = renewRole ? auth.currentUser : (await signInAnonymously(temporary)).user;
+      if (!user?.isAnonymous) throw new Error('Sign in again to establish a workshop session.');
+      const response = await fetch('/api/pin',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({role,pin,renew:!!renewRole,idToken:await user.getIdToken()}),signal:AbortSignal.timeout(30000)});
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body.message !== 'Authorized') {
+        throw new Error(body.message || 'PIN service unavailable. Retry sign-in.');
+      }
+      await setPersistence(auth,browserLocalPersistence);
+      if (!renewRole) await updateCurrentUser(auth,user);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Network error. Retry sign-in.'); }
+    finally { setPin(''); setSubmitting(false); await deleteApp(app); }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,7 +78,22 @@ export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: 
 
   return (
     <AccessPage>
-      <h2 className="text-base font-semibold">Staff sign-in</h2>
+      {!named && <form className="space-y-4" onSubmit={submitPin}>
+        {renewRole && <p>Session expired. Enter your PIN to continue with the same testing identity.</p>}
+        <fieldset disabled={submitting || !!renewRole}><legend>Workshop role</legend>
+          <div className="flex flex-wrap gap-2">{['supervisor','operator','monitoring'].map(value =>
+            <button type="button" key={value} aria-pressed={role===value} onClick={()=>setRole(value)}
+              className={'rounded border px-3 py-2 capitalize '+(role===value?'bg-slate-900 text-white':'')}>{value}</button>)}</div>
+        </fieldset>
+        <label className="block">Role PIN<input className="block w-full rounded border p-2" type="password" inputMode="numeric"
+          autoComplete="off" required pattern="[0-9]{6,16}" maxLength={16} value={pin} onChange={e=>setPin(e.target.value)}/></label>
+        <button className="rounded bg-slate-900 text-white px-4 py-2" disabled={submitting}>{submitting?'Checking access…':'Enter Workspace'}</button>
+        {(error || sessionError || slow) && <p role="alert">{error || sessionError || 'Checking Firebase connectivity…'}</p>}
+      </form>}
+      {renewRole && <button onClick={()=>auth.signOut()}>Sign out</button>}
+      {!renewRole && manualStaging() && <button disabled={submitting} onClick={()=>{setNamed(!named);setError('');setPin('');}}>
+        {named?'Workshop PIN sign-in':'Administrator email/password sign-in'}</button>}
+      {named && <><h2 className="text-base font-semibold">Staff sign-in</h2>
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-sm font-medium">
           Staff email
@@ -72,8 +112,8 @@ export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: 
         <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
-      </form>
-      {manualStaging() && <button type="button" disabled={submitting} className="rounded-lg border px-4 py-2 text-sm" onClick={async () => {
+      </form></>}
+      {manualStaging() && named && <button type="button" disabled={submitting} className="rounded-lg border px-4 py-2 text-sm" onClick={async () => {
         setSubmitting(true);
         try { await setPersistence(auth, browserLocalPersistence); await signInAnonymously(auth); }
         catch { setError('Device registration failed. Check the connection and staging Anonymous Authentication provider.'); }

@@ -5,7 +5,7 @@ import type { ComponentGroup, PriorityLevel, StaffProfile, StaffRole, TestMeasur
 
 export function readStaffProfile(data?: DocumentData): StaffProfile | null {
   if (!data || data.active !== true ||
-      !['operator', 'supervisor', 'qaMaster', 'admin'].includes(data.role) ||
+      !['operator', 'supervisor', 'qaMaster', 'admin','monitoring'].includes(data.role) ||
       typeof data.displayName !== 'string' || !data.displayName.trim() || data.displayName.length > 120 ||
       !Array.isArray(data.stationCodes) || !data.stationCodes.every((code) => typeof code === 'string')) {
     return null;
