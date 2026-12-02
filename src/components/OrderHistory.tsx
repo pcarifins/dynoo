@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { getFirebase } from '../services/firebase';
+import { loadCertificateEvidence, verifyCertificateStaff } from '../services/certificate';
+import { useEffect, useRef, useState } from 'react';
 import { formatFirestoreTimestamp, subscribeOrderAttempts } from '../services/db';
 import { durationBetween, formatDuration } from '../services/leadTime';
 import { LiveElapsed } from './ProcessTiming';
@@ -9,6 +11,41 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
   const [loading, setLoading] = useState(true);
   const [cached, setCached] = useState(false);
   const [error, setError] = useState('');
+
+  const [downloading, setDownloading] = useState(false);
+  const [certificateError, setCertificateError] = useState('');
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+
+  async function download() {
+    setDownloading(true);
+    setCertificateError('');
+    try {
+      const { db, auth } = getFirebase();
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error('Sign in to verify certificate evidence.');
+      function checkSession() {
+        if (!open.current || auth.currentUser?.uid !== uid) throw new Error('The certificate session ended.');
+      }
+      const evidence = await loadCertificateEvidence(db, uid, job.id);
+      checkSession();
+      const { downloadCertificate } = await import('../services/certificatePdf');
+      await downloadCertificate(evidence, async () => {
+        checkSession();
+        await verifyCertificateStaff(db, uid);
+        checkSession();
+      });
+    } catch (cause) {
+      if (open.current) setCertificateError((cause as { code?: string })?.code === 'permission-denied'
+        ? 'Firebase denied access to the certificate evidence.'
+        : cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (open.current) setDownloading(false);
+    }
+  }
 
   useEffect(() => subscribeOrderAttempts(job.id, (rows, fromCache) => {
     setAttempts(rows);
@@ -41,7 +78,14 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
           {job.finalGoodAt && <div><dt>Final GOOD · WITA</dt><dd>{formatFirestoreTimestamp(job.finalGoodAt)}</dd></div>}
           {job.retest && <div><dt>Retest authorized · WITA</dt><dd>{formatFirestoreTimestamp(job.retest.authorizedAt)}</dd></div>}
         </dl>
-        {job.status === 'Done' && <p className="text-sm text-slate-600">Certificate issuance is disabled until Phase 5.</p>}
+        {job.status === 'Done' && job.performanceStatus === 'GOOD' && !job.id.startsWith('UAT-')
+          ? <button type="button" disabled={downloading} onClick={download}
+            className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
+            {downloading ? 'Verifying evidence…' : 'Download PDF'}
+          </button>
+          : <p className="text-sm text-slate-600">Certificate unavailable · {job.id.startsWith('UAT-')
+            ? 'UAT order.' : 'A completed Performance GOOD order is required.'}</p>}
+        {certificateError && <p role="alert" className="text-sm text-red-700">Certificate unavailable · {certificateError}</p>}
         {loading && <p role="status" className="text-sm">Loading test attempts…</p>}
         {cached && !error && <p role="status" className="text-sm">Cached history · waiting for Firestore</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
