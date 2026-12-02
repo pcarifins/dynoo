@@ -198,7 +198,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center justify-between h-16 gap-4">
           
           {/* ZONE 1: Brand Wordmark & Icon (Matches Screenshot 32) */}
-          <div className="flex items-center gap-6 shrink-0">
+          <div className="flex min-w-0 items-center gap-6">
             <button
               onClick={() => onSelectView('dashboard')}
               className="flex items-center gap-2.5 text-left focus:outline-none group"
@@ -212,6 +212,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
           </div>
+
+          <nav aria-label="Workspace" className="hidden min-w-0 flex-1 overflow-x-auto xl:block [&_button]:shrink-0">{renderNavTabs()}</nav>
 
           {/* ZONE 3: Right Controls (Capacity + Bell + Station Switcher) */}
           <div className="flex items-center gap-3 shrink-0">
@@ -253,7 +255,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
         </div>
-        <nav aria-label="Workspace" className="min-w-0 overflow-x-auto pb-2 [&_button]:shrink-0 [&_button]:whitespace-nowrap">
+        <nav aria-label="Workspace" className="min-w-0 overflow-x-auto pb-2 xl:hidden [&_button]:shrink-0 [&_button]:whitespace-nowrap">
           {renderNavTabs()}
         </nav>
       </div>

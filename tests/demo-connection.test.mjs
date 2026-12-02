@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { demoEnabled, firestoreTransport } from '../src/services/deployment.ts';
+import { manualStaging, firestoreTransport } from '../src/services/deployment.ts';
 import { connectionFailure } from '../src/services/connection.ts';
-import { demoAnswers, demoCertificate, demoJob, demoStorageKey, restoreDemo, seedDemo, updateDemo } from '../src/services/demo.ts';
+import { demoAnswers, demoCertificate, demoJob, demoStorageKey, restoreDemo, seedDemo, updateDemo } from './support/demo.ts';
 
-test('demo requires the explicit flag, staging hostname and project, and default database', () => {
-  const env = { VITE_DYNODYN_DEMO_MODE: 'true', VITE_FIREBASE_PROJECT_ID: 'dynodyn-staging' };
+test('device enrollment requires the explicit flag, staging hostname and project, and default database', () => {
+  const env = { VITE_DYNODYN_MANUAL_ACCESS: 'true', VITE_FIREBASE_PROJECT_ID: 'dynodyn-staging' };
   const origin = 'https://dynodyn-staging.pages.dev';
-  assert.equal(demoEnabled(env, origin), true);
-  assert.equal(demoEnabled({ ...env, VITE_FIREBASE_FIRESTORE_DATABASE_ID: '(default)' }, origin), true);
-  for (const config of [{ VITE_DYNODYN_DEMO_MODE: undefined }, { VITE_DYNODYN_DEMO_MODE: 'false' },
+  assert.equal(manualStaging(env, origin), true);
+  assert.equal(manualStaging({ ...env, VITE_FIREBASE_FIRESTORE_DATABASE_ID: '(default)' }, origin), true);
+  for (const config of [{ VITE_DYNODYN_MANUAL_ACCESS: undefined }, { VITE_DYNODYN_MANUAL_ACCESS: 'false' },
     { VITE_FIREBASE_PROJECT_ID: 'dynodyn-prod' }, { VITE_FIREBASE_FIRESTORE_DATABASE_ID: 'other-database' }]) {
-    assert.equal(demoEnabled({ ...env, ...config }, origin), false);
+    assert.equal(manualStaging({ ...env, ...config }, origin), false);
   }
   for (const site of ['http://dynodyn-staging.pages.dev', 'https://preview.dynodyn-staging.pages.dev', 'https://dynodyn.pages.dev']) {
-    assert.equal(demoEnabled(env, site), false);
+    assert.equal(manualStaging(env, site), false);
   }
 });
 

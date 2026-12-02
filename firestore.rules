@@ -1,8 +1,17 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function passwordUser() {
-      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password';
+    function stagingDevice() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous' &&
+        request.auth.token.aud == 'dynodyn-staging' && database == '(default)';
+    }
+
+    function workflowUser() {
+      return request.auth != null && (request.auth.token.firebase.sign_in_provider == 'password' || stagingDevice());
+    }
+
+    function manualOrder(id) {
+      return id >= 'TEST-' && id < 'TEST.';
     }
 
     function staff() {
@@ -10,13 +19,17 @@ service cloud.firestore {
     }
 
     function validProfile(profile) {
-      return profile.active == true && profile.role in ['operator', 'supervisor', 'qaMaster', 'admin'] &&
+      return (profile.get('manualOnly', false) == true
+        ? stagingDevice() && profile.role in ['operator', 'supervisor'] && profile.get('uatOnly', false) == false &&
+          profile.expiresAt is timestamp && profile.expiresAt > request.time &&
+          get(/databases/$(database)/documents/systemConfig/manualAccess).data.enabled == true
+        : !stagingDevice()) && profile.active == true && profile.role in ['operator', 'supervisor', 'qaMaster', 'admin'] &&
         (profile.get('uatOnly', false) != true || (profile.role in ['operator', 'supervisor'] && profile.uatExpiresAt > request.time)) &&
         text(profile.displayName, 1, 120) && profile.stationCodes is list;
     }
 
     function activeStaff() {
-      return passwordUser() && validProfile(staff());
+      return workflowUser() && validProfile(staff());
     }
 
     function allowedRole(profile, roles) {
@@ -24,7 +37,7 @@ service cloud.firestore {
     }
 
     function roleIn(roles) {
-      return passwordUser() && allowedRole(staff(), roles);
+      return workflowUser() && allowedRole(staff(), roles);
     }
 
     function testStaff() {
@@ -40,7 +53,7 @@ service cloud.firestore {
     }
 
     function canWriteOrder(id) {
-      return testOrder(id) ? testStaff() && uatEnabled() : !testStaff();
+      return stagingDevice() ? manualOrder(id) : testOrder(id) ? testStaff() && uatEnabled() : !testStaff();
     }
 
     function text(value, min, max) {
@@ -108,7 +121,7 @@ service cloud.firestore {
     function validProduct(data) {
       let id = data.get('productId', null);
       return id == null ? !digitalRequired() :
-        text(id, 1, 120) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data) &&
+        text(id, 1, 120) && (!id.matches('^test-.*') || manualOrder(data.joNumber)) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data) &&
         publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance');
     }
 
@@ -119,7 +132,7 @@ service cloud.firestore {
     }
 
     function orderCreation(id, data) {
-      return roleIn(['operator', 'supervisor', 'admin']) && validProduct(data) &&
+      return roleIn(['operator', 'supervisor', 'admin']) && (!stagingDevice() || data.get('productId', null) != null) && validProduct(data) &&
         data.keys().hasOnly([
           'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
           'notes', 'status', 'gltStatus', 'performanceStatus', 'assignedStation', 'assignedStationCode',
@@ -338,7 +351,7 @@ service cloud.firestore {
     }
 
     match /sheetChecks/{id} {
-      allow create: if passwordUser() && checkPart(id, request.resource.data);
+      allow create: if workflowUser() && checkPart(id, request.resource.data);
     }
 
     function createAttempt(id, data, profile) {
@@ -396,6 +409,7 @@ service cloud.firestore {
       let binding = sheet.bindingId;
       return sheet.id == id && id == binding + '--' + string(sheet.revision) &&
         binding == sheet.productId + '--' + sheet.process && sheet.process in ['GLT', 'Performance'] &&
+        (productId.matches('^test-.*') || !(sheet.templateId.matches('^test-.*') || sheet.profileId.matches('^test-.*'))) &&
         rel.productId == sheet.productId && rel.process == sheet.process && rel.templateId == sheet.templateId &&
         rel.profileId == sheet.profileId && rel.revision == sheet.relationshipRevision &&
         template.revision == sheet.templateRevision && profile.revision == sheet.profileRevision &&
@@ -427,29 +441,33 @@ service cloud.firestore {
       allow update: if roleIn(['admin', 'qaMaster']) && validBinding(id, resource.data.revision + 1);
     }
 
+    match /systemConfig/manualAccess {
+      allow get: if stagingDevice();
+    }
+
     match /systemConfig/uat {
       allow get: if roleIn(['admin']);
     }
 
     match /staff/{uid} {
-      allow get: if passwordUser() && request.auth.uid == uid;
+      allow get: if workflowUser() && request.auth.uid == uid;
     }
 
     match /jobOrders/{id} {
-      allow get: if activeStaff() && (!testStaff() || (testOrder(id) && uatEnabled()));
-      allow list: if activeStaff() && !testStaff();
+      allow get: if activeStaff() && (stagingDevice() ? manualOrder(id) : (!testStaff() || (testOrder(id) && uatEnabled())));
+      allow list: if activeStaff() && !testStaff() && (!stagingDevice() || manualOrder(resource.data.joNumber));
       allow create: if orderCreation(id, request.resource.data) && canWriteOrder(id);
-      allow update: if passwordUser() && resource.data.status != 'Done' && canWriteOrder(id) && workflowAdvance() && updateOrder(id, staff());
+      allow update: if workflowUser() && resource.data.status != 'Done' && canWriteOrder(id) && workflowAdvance() && updateOrder(id, staff());
     }
 
     match /testingAttempts/{id} {
-      allow get: if activeStaff() && (!testStaff() || (testOrder(resource.data.joId) && uatEnabled()));
-      allow list: if activeStaff() && !testStaff() && request.query.limit <= 50;
-      allow create: if passwordUser() && canWriteOrder(request.resource.data.joId) && createAttempt(id, request.resource.data, staff());
+      allow get: if activeStaff() && (stagingDevice() ? manualOrder(resource.data.joId) : (!testStaff() || (testOrder(resource.data.joId) && uatEnabled())));
+      allow list: if activeStaff() && !testStaff() && (!stagingDevice() || manualOrder(resource.data.joId)) && request.query.limit <= 50;
+      allow create: if workflowUser() && canWriteOrder(request.resource.data.joId) && createAttempt(id, request.resource.data, staff());
     }
 
     match /mriRecords/{id} {
-      allow read: if activeStaff() && !testStaff();
+      allow read: if activeStaff() && !testStaff() && !stagingDevice();
     }
 
     match /clockSamples/{uid} {

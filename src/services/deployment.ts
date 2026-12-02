@@ -3,8 +3,8 @@ export function approvedStaging(project: unknown, origin: string, database?: str
     ['', '(default)'].includes(database?.trim() ?? '');
 }
 
-export function demoEnabled(env: Record<string, string | undefined>, origin: string) {
-  return env.VITE_DYNODYN_DEMO_MODE === 'true' &&
+export function manualStaging(env: Record<string, string | undefined> = import.meta.env, origin = location.origin) {
+  return env.VITE_DYNODYN_MANUAL_ACCESS === 'true' &&
     approvedStaging(env.VITE_FIREBASE_PROJECT_ID, origin, env.VITE_FIREBASE_FIRESTORE_DATABASE_ID);
 }
 

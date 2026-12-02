@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { manualStaging } from '../services/deployment';
 import { connectionDeadline } from '../services/connection';
 
 export function AccessPage({ children }: { children: ReactNode }) {
@@ -72,6 +73,12 @@ export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: 
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+      {manualStaging() && <button type="button" disabled={submitting} className="rounded-lg border px-4 py-2 text-sm" onClick={async () => {
+        setSubmitting(true);
+        try { await setPersistence(auth, browserLocalPersistence); await signInAnonymously(auth); }
+        catch { setError('Device registration failed. Check the connection and staging Anonymous Authentication provider.'); }
+        finally { setSubmitting(false); }
+      }}>Request staging device access</button>}
     </AccessPage>
   );
 }

@@ -5,7 +5,9 @@ import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
 import { formatFirestoreTimestamp, calculateAging, findJobOrder } from '../services/db';
 
+import { inScope, type OrderScope } from '../services/operationalQueries';
 interface JoPipelineViewProps {
+  scope: OrderScope;
   jobOrders: JobOrder[];
   onOpenNewJo?: () => void;
   onSelectHistory: (jo: JobOrder) => void;
@@ -14,7 +16,7 @@ interface JoPipelineViewProps {
 }
 
 export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
-  jobOrders,
+  scope, jobOrders,
   onOpenNewJo,
   onSelectHistory,
   onExecuteGlt,
@@ -32,6 +34,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
     setLookupError('');
     setLookingUp(true);
     try {
+      if (!inScope(searchQuery.trim().toUpperCase(), scope)) throw new Error('That JO number belongs to a different workspace scope.');
       const order = await findJobOrder(searchQuery);
       if (order) onSelectHistory(order);
       else setLookupError('No order has that exact number.');

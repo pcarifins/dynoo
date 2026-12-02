@@ -1,4 +1,4 @@
-import { operationalSlices } from './operationalQueries';
+import { inScope, type OrderScope, operationalSlices } from './operationalQueries';
 import {
   collection, doc, documentId, getDocFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
   type DocumentData, type Firestore, type Query, type QueryDocumentSnapshot,
@@ -65,13 +65,13 @@ export type FeedEvent = { [K in Feed]:
 
 export const recentHistoryLimit = 100;
 
-export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db) {
+export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db, scope: OrderScope = 'operations') {
   const jobs = collection(db, 'jobOrders');
 
   function listen<K extends Feed>(feed: K, source: Query, map: (doc: QueryDocumentSnapshot) => FeedData[K][number]) {
     return onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
       onEvent({
-        feed, rows: snapshot.docs.map(map), fromCache: snapshot.metadata.fromCache,
+        feed, rows: snapshot.docs.filter((row) => feed !== 'activeOrders' || inScope(row.id, scope)).map(map), fromCache: snapshot.metadata.fromCache,
         pending: snapshot.metadata.hasPendingWrites,
       } as FeedEvent);
     }, (error) => {
@@ -82,9 +82,9 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
   }
 
   const job = (row: QueryDocumentSnapshot) => ({ ...readJob(row.id, row.data()), pendingTiming: row.metadata.hasPendingWrites });
-  const completedParts = operationalSlices(jobs, documentId(), [
-    where('status', '==', 'Done'), orderBy('completedAt', 'desc'), orderBy(documentId(), 'desc'), limit(recentHistoryLimit),
-  ]);
+  const completedParts = operationalSlices(jobs, scope === 'manual' ? 'joNumber' : documentId(), [
+    where('status', '==', 'Done'), orderBy('completedAt', 'desc'), ...(scope === 'manual' ? [orderBy('joNumber', 'desc')] : []), orderBy(documentId(), 'desc'), limit(recentHistoryLimit),
+  ], scope);
   const completed = new Map<number, Extract<FeedEvent, { feed: 'completedOrders' }>>();
   let completedError = false;
   const subscribeCompleted = completedParts.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
@@ -103,7 +103,7 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
   }));
   const subscriptions = [
     ...subscribeCompleted,
-    listen('activeOrders', query(jobs, where('status', 'in', ['In GLT', 'In Performance', 'MRI Review', 'Retest Review'])), job),
+    listen('activeOrders', query(jobs, where('status', 'in', ['In GLT', 'In Performance', 'MRI Review', 'Retest Review']), ...(scope === 'manual' ? [where('joNumber', '>=', 'TEST-'), where('joNumber', '<', 'TEST.')] : [])), job),
     listen('workstations', collection(db, 'workstations'), entity<Workstation>),
     listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>),
   ];

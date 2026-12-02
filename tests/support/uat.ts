@@ -1,16 +1,12 @@
-import { evaluateSheet, loadSheet, resolveProduct, type Product, type Process, type Sheet } from './checksheets';
-import { listCatalog } from './catalog';
-import { deleteApp, initializeApp } from 'firebase/app';
-import { initializeAuth, inMemoryPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { evaluateSheet, loadSheet, resolveProduct, type Product, type Process, type Sheet } from '../../src/services/checksheets';
+import { listCatalog } from '../../src/services/catalog';
 import {
   collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, initializeFirestore,
   limit, query, terminate, Timestamp, updateDoc, where, type Firestore, type DocumentData,
 } from 'firebase/firestore';
-import { getFirebase } from './firebase';
-import { firestoreTransport } from './deployment';
-import { createWorkflow, readStaffProfile } from './workflow';
-import { durationBetween } from './leadTime';
-import type { ChecksheetTemplate, TestMeasurementRecord, Workstation } from '../types';
+import { createWorkflow, readStaffProfile } from '../../src/services/workflow';
+import { durationBetween } from '../../src/services/leadTime';
+import type { ChecksheetTemplate, TestMeasurementRecord, Workstation } from '../../src/types';
 
 export const actors = ['glt', 'dyno', 'bench', 'supervisor'] as const;
 export const actorLabels = { glt: 'GLT', dyno: 'Dyno', bench: 'Bench', supervisor: 'Supervisor' } as const;
@@ -24,11 +20,6 @@ export const isUatOrder = (id: string) => id.startsWith('UAT-');
 export function stagingEnabled(flag: unknown, project: unknown, origin: string) {
   return flag === 'true' && project === 'dynodyn-staging' && origin === 'https://dynodyn-staging.pages.dev';
 }
-export function stagingPage() {
-  return stagingEnabled(import.meta.env.VITE_DYNODYN_UAT_ENABLED, import.meta.env.VITE_FIREBASE_PROJECT_ID, location.origin) &&
-    ['', '(default)'].includes(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() ?? '');
-}
-
 export function stationPlan(stations: Workstation[]) {
   function find(category: Workstation['category'], group: 'Engine' | 'Power Train', preferredCode: string) {
     const candidates = stations.filter((station) => station.category === category &&
@@ -219,78 +210,4 @@ export async function verifyUatProfile(testDb: Firestore, uid: string, actor: Ac
     throw error;
   }
   return expiry;
-}
-
-async function requireStagingAdmin(auth: Auth, db: Firestore, expectedUid?: string) {
-  const uid = auth.currentUser?.uid;
-  ensure(stagingPage() && auth.app.options.projectId === 'dynodyn-staging' && uid, 'UAT is available only on authorized staging.');
-  ensure(!expectedUid || uid === expectedUid, 'The administrator session changed. Sign in again.');
-  const raw = (await getDocFromServer(doc(db, 'staff', uid))).data();
-  ensure(readStaffProfile(raw)?.role === 'admin' && raw?.uatOnly !== true, 'An active administrator is required.');
-  ensure((await getDocFromServer(doc(db, 'systemConfig', 'uat'))).data()?.enabled === true, 'The staging Firestore UAT switch is disabled. Ask the project administrator to check systemConfig/uat.');
-  return uid;
-}
-
-function signInFailure(error: unknown) {
-  switch ((error as { code?: string }).code) {
-    case 'auth/invalid-email': return 'Enter a valid email address.';
-    case 'auth/user-disabled': return 'This Firebase Authentication account is disabled.';
-    case 'auth/too-many-requests': return 'Firebase temporarily blocked sign-in attempts. Try again later.';
-    case 'auth/network-request-failed': return 'Firebase Authentication could not be reached.';
-    default: return 'Sign-in failed. Check the email and temporary password in the staging project.';
-  }
-}
-
-export type AccountResult = { actor: Actor; outcome: 'PASS' | 'FAIL'; detail: string };
-
-async function withVerifiedAccounts(
-  credentials: Partial<Credentials>,
-  emit: (row: AccountResult) => void,
-  action?: (db: Firestore, sessions: Record<Actor, Session>, stations: Workstation[]) => Promise<void>,
-) {
-  const { auth, db } = getFirebase();
-  const adminUid = await requireStagingAdmin(auth, db);
-  const stations = (await getDocsFromServer(collection(db, 'workstations'))).docs.map((snapshot) => snapshot.data() as Workstation);
-  const plan = stationPlan(stations);
-  const apps: { app: ReturnType<typeof initializeApp>; db?: Firestore }[] = [];
-  const sessions = {} as Record<Actor, Session>;
-  try {
-    for (const actor of actors) {
-      const credential = credentials[actor];
-      if (!credential) continue;
-      try {
-        const app = initializeApp(auth.app.options, `uat-${actor}-${crypto.randomUUID()}`);
-        const tracked: typeof apps[number] = { app };
-        apps.push(tracked);
-        const testAuth = initializeAuth(app, { persistence: inMemoryPersistence });
-        const testDb = initializeFirestore(app, firestoreTransport(import.meta.env.VITE_FIRESTORE_FORCE_LONG_POLLING));
-        tracked.db = testDb;
-        const { user } = await signInWithEmailAndPassword(testAuth, credential.email.trim(), credential.password)
-          .catch((error) => { throw new Error(signInFailure(error)); });
-        ensure(user.uid !== adminUid, 'Use a dedicated UAT account. The administrator account cannot run this role.');
-        ensure(!Object.values(sessions).some((session) => session.uid === user.uid), 'This account is already assigned to another UAT role.');
-        const expiry = await verifyUatProfile(testDb, user.uid, actor, plan[actor], plan[actor][0] ?? plan.glt[0]);
-        sessions[actor] = { flow: createWorkflow(testDb, user.uid), db: testDb, uid: user.uid };
-        emit({ actor, outcome: 'PASS', detail: `Server access verified. Expires ${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Makassar' }).format(expiry.toDate())} WITA.` });
-      } catch (error) {
-        emit({ actor, outcome: 'FAIL', detail: error instanceof Error ? error.message : 'Account verification failed.' });
-      }
-    }
-    if (action && actors.every((actor) => sessions[actor])) {
-      await requireStagingAdmin(auth, db, adminUid);
-      await action(db, sessions, stations);
-    }
-  } finally {
-    await Promise.allSettled(apps.map(async ({ app, db: testDb }) => {
-      try { if (testDb) await terminate(testDb); } finally { await deleteApp(app); }
-    }));
-  }
-}
-
-export function verifyStagingUatAccount(actor: Actor, credential: Credentials[Actor], emit: (row: AccountResult) => void) {
-  return withVerifiedAccounts({ [actor]: credential }, emit);
-}
-
-export function runStagingUat(credentials: Credentials, templates: ChecksheetTemplate[], reportAccount: (row: AccountResult) => void, emit: (row: Result) => void) {
-  return withVerifiedAccounts(credentials, reportAccount, (db, sessions, stations) => runScenarios(db, sessions, stations, templates, emit, true));
 }

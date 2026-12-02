@@ -1,8 +1,8 @@
 import { Timestamp } from 'firebase/firestore';
-import { INITIAL_WORKSTATIONS } from '../data/initialTemplates';
-import { evaluateSheet, type Field, type Process, type Sheet } from './checksheets';
-import type { CertificateEvidence } from './certificate';
-import type { JobOrder, RetestAuthorization, TestingAttempt, TestMeasurementRecord } from '../types';
+import { INITIAL_WORKSTATIONS } from '../../src/data/initialTemplates';
+import { evaluateSheet, type Field, type Process, type Sheet } from '../../src/services/checksheets';
+import type { CertificateEvidence } from '../../src/services/certificate';
+import type { JobOrder, RetestAuthorization, TestingAttempt, TestMeasurementRecord } from '../../src/types';
 
 export const demoRoles = ['Admin', 'Supervisor', 'GLT Operator', 'Dyno Operator', 'Bench Operator', 'QA Master'] as const;
 export type DemoRole = typeof demoRoles[number];

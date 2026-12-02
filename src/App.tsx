@@ -1,8 +1,6 @@
-import { UatAssistant } from './components/UatAssistant';
-import { isUatOrder, stagingPage } from './services/uat';
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, Timestamp, onSnapshot } from 'firebase/firestore';
 import { Navbar } from './components/Navbar';
 import { StationHubModal } from './components/StationHubModal';
 import { DashboardView } from './components/DashboardView';
@@ -25,20 +23,17 @@ import {
   type Feed, type FeedData, type FeedEvent,
 } from './services/db';
 import { getFirebase } from './services/firebase';
-import { demoEnabled } from './services/deployment';
+import { manualStaging } from './services/deployment';
 import { connectionDeadline, connectionFailure, retryDelays } from './services/connection';
 import { readStaffProfile } from './services/workflow';
+
+import { inScope, type OrderScope } from './services/operationalQueries';
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-const DemoWorkspace = lazy(() => import('./components/DemoWorkspace'));
-
 export default function App() {
-  if (demoEnabled(import.meta.env, location.origin)) {
-    return <Suspense fallback={<AccessPage><p role="status">Opening Demo Mode…</p></AccessPage>}><DemoWorkspace /></Suspense>;
-  }
   try {
     return <StaffSession firebase={getFirebase()} />;
   } catch (error) {
@@ -52,6 +47,20 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
   const [accessError, setAccessError] = useState('');
   const [sessionError, setSessionError] = useState('');
   const [accessRetry, setAccessRetry] = useState(0);
+  const [windowOpen, setWindowOpen] = useState(false);
+  const [expiry, setExpiry] = useState(0);
+  const manual = !!user?.isAnonymous;
+  useEffect(() => {
+    setWindowOpen(false);
+    if (!manual || !user || !manualStaging()) return;
+    return onSnapshot(doc(db, 'systemConfig', 'manualAccess'), { includeMetadataChanges: true }, (snap) =>
+      setWindowOpen(!snap.metadata.fromCache && snap.data()?.enabled === true), () => setWindowOpen(false));
+  }, [db, manual, user, accessRetry]);
+  useEffect(() => {
+    if (!manual || !expiry) return;
+    const timer = window.setTimeout(() => setExpiry(0), Math.min(2147483647, Math.max(0, expiry - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [manual, expiry]);
   const [authRetry, setAuthRetry] = useState(0);
   const [authTimedOut, setAuthTimedOut] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
@@ -126,7 +135,12 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
         attempts = 0;
         setReconnecting(false);
         const raw = snapshot.data();
-        const profile = raw?.uatOnly === true ? null : readStaffProfile(raw);
+        const staged = user.isAnonymous;
+        const validSession = staged ? manualStaging() && raw?.manualOnly === true &&
+          ['operator','supervisor'].includes(raw.role) && raw.expiresAt instanceof Timestamp &&
+          raw.expiresAt.toMillis() > Date.now() : raw?.manualOnly !== true;
+        setExpiry(staged && validSession ? raw!.expiresAt.toMillis() : 0);
+        const profile = !validSession || raw?.uatOnly === true ? null : readStaffProfile(raw);
         setAccess(profile ? { uid: user.uid, profile } : null);
         setAccessError(profile ? '' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
       }, failed);
@@ -157,12 +171,14 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
       <p>Checking your session…</p>}
   </AccessPage>;
   if (!user) return <StaffSignIn auth={auth} sessionError={sessionError} />;
-  if (!access || access.uid !== user.uid) {
+  if (!access || access.uid !== user.uid || (manual && (!windowOpen || !expiry || !online))) {
     return (
       <AccessPage>
         <p role="status">{!online ? 'Offline' : reconnecting ? 'Reconnecting' : accessError ? 'Connection check ended' : 'Connecting'}</p>
         <p role={accessError || !online ? 'alert' : undefined}>{!online ? 'You are offline. Restore your connection to verify staff access.' :
-          accessError || 'Verifying staff access with Firestore…'}</p>
+          accessError || (manual && access && !windowOpen ? 'The staging test window is closed or has not been confirmed by Firestore.' :
+            manual && access && !expiry ? 'This device grant expired. Contact your staging administrator.' : 'Verifying staff access with Firestore…')}</p>
+        {manual && <p className="break-all text-sm">Device UID <code>{user.uid}</code>. Ask the staging project administrator to authorize this device, enable the test window and check its expiry.</p>}
         <div className="flex gap-4 text-sm font-semibold">
           <button onClick={endSession}>Sign out</button>
           <button disabled={!online} onClick={reconnect}>Reconnect</button>
@@ -171,7 +187,7 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
       </AccessPage>
     );
   }
-  return <ServerClock key={access.uid} uid={access.uid}><Workspace key={access.profile.role} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
+  return <ServerClock key={access.uid} uid={access.uid}><Workspace key={access.uid + access.profile.role} manual={manual} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
 }
 
 const feedNames: Record<Feed, string> = {
@@ -179,13 +195,20 @@ const feedNames: Record<Feed, string> = {
   templates: 'Checksheets',
 };
 
-function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
+function Workspace({ manual, uid, profile, onSignOut, sessionError, onReconnect }: {
+  manual: boolean;
   uid: string;
   profile: StaffProfile;
   onSignOut: () => void;
   onReconnect: () => void;
   sessionError: string;
 }) {
+  const [scope, setScope] = useState<OrderScope>(manual ? 'manual' : 'operations');
+  return <ScopedWorkspace key={scope} {...{scope, setScope, manual, uid, profile, onSignOut, sessionError, onReconnect}} />;
+}
+
+function ScopedWorkspace({scope, setScope, manual, uid, profile, onSignOut, sessionError, onReconnect}:
+  Parameters<typeof Workspace>[0] & {scope: OrderScope; setScope: (scope: OrderScope) => void}) {
   const [feeds, setFeeds] = useState<Partial<Record<Feed, FeedEvent>>>({});
   const [retry, setRetry] = useState(0);
   const [feedTimedOut, setFeedTimedOut] = useState(false);
@@ -203,7 +226,7 @@ function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
 
   useEffect(() => subscribeWorkspace((event) => {
     setFeeds((previous) => ({ ...previous, [event.feed]: event }));
-  }), [retry]);
+  }, undefined, scope), [retry, scope]);
 
   useEffect(() => {
     function updateOnline() { setOnline(navigator.onLine); }
@@ -222,13 +245,12 @@ function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
 
   const jobsById = new Map<string, JobOrder>();
   for (const job of [...rows('completedOrders'), ...rows('activeOrders')]) {
-    if (!isUatOrder(job.id)) jobsById.set(job.id, job);
+    if (inScope(job.id, scope)) jobsById.set(job.id, job);
   }
   const jobOrders = [...jobsById.values()].sort((a, b) => (Date.parse(b.receiveDate) || 0) - (Date.parse(a.receiveDate) || 0));
   const workstations = rows('workstations');
   const templates = rows('templates');
 
-  const canRunUat = profile.role === 'admin' && stagingPage();
   const canOperate = profile.role === 'operator';
   const canDispatch = profile.role === 'supervisor' || profile.role === 'admin';
   const canManageTemplates = profile.role === 'qaMaster' || profile.role === 'admin';
@@ -321,12 +343,13 @@ function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
             {connection}{pending && ' · Writes pending'}
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            {manual ? <span>Staging acceptance · TEST- orders</span> : manualStaging() && <label>Workspace scope <select value={scope} onChange={(event) => setScope(event.target.value as OrderScope)}>
+              <option value="operations">Operational orders</option><option value="manual">Staging acceptance · TEST- orders</option></select></label>}
             <span>{profile.displayName} · {profile.role === 'qaMaster' ? 'QA Master' : profile.role}</span>
             {canManageTemplates && <button type="button" disabled={pending || !synced || !online} onClick={initialize}
               className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-50">
               Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}
             </button>}
-            {canRunUat && <button type="button" onClick={() => setView('uat')} className="rounded border px-2 py-1">UAT Assistant</button>}
             <button type="button" onClick={onSignOut} className="rounded-md border border-slate-300 px-2 py-1">Sign out</button>
           </div>
         </div>
@@ -337,15 +360,14 @@ function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
         {actionMessage && <p role="status" className="text-sm text-emerald-700">{actionMessage}</p>}
         {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}
 
-        {view === 'uat' && canRunUat && <UatAssistant stations={workstations} templates={templates} />}
-        {view === 'dashboard' && <DashboardView activeOrders={rows('activeOrders')} workstations={workstations}
+        {view === 'dashboard' && <DashboardView scope={scope} activeOrders={rows('activeOrders')} workstations={workstations}
           activeReady={!!feeds.activeOrders && 'rows' in feeds.activeOrders} synced={synced && online}
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
           onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} />}
         {view === 'capacity' && <NetflixCapacityView jobOrders={jobOrders} workstations={workstations} templates={templates}
           onOpenNewJo={openReceiving} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} onBackToStandard={() => selectView('dashboard')} />}
-        {view === 'pipeline' && <JoPipelineView jobOrders={jobOrders} onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined}
+        {view === 'pipeline' && <JoPipelineView scope={scope} jobOrders={jobOrders} onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
         {view === 'glt' && <GltGateView uid={uid} jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
@@ -358,7 +380,7 @@ function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
         {view === 'qamaster' && canManageTemplates && <AdminCenter role={profile.role} uid={uid} stations={workstations} />}
       </main>
       <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-600">
-        DynoDyn Lite V1 · Live queues and up to {recentHistoryLimit} recent completed orders
+        DynoDyn · Live queues and up to {recentHistoryLimit} recent completed orders
       </footer>
       <StationHubModal isOpen={stationHub} onClose={() => setStationHub(false)} stations={availableStations}
         currentStation={currentStation} onSelectStation={selectStation} />
@@ -367,7 +389,7 @@ function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
       {view === 'performance' && perfOrder?.productId && <DigitalChecksheet key={perfOrder.id} selected={perfOrder}
         current={jobsById.get(perfOrder.id)} station={perfOrder.assignedStationCode ?? currentStation.code}
         uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
-      <NewJoModal isOpen={newJo} onClose={() => setNewJo(false)} />
+      <NewJoModal manual={scope === 'manual'} isOpen={newJo} onClose={() => setNewJo(false)} />
       {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>
   );

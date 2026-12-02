@@ -7,15 +7,16 @@ import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
 
 interface NewJoModalProps {
+  manual?: boolean;
   isOpen: boolean;
   onClose: () => void;
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
-  isOpen,
+  manual, isOpen,
   onClose,
 }) => {
-  const [joNumber, setJoNumber] = useState('');
+  const [joNumber, setJoNumber] = useState(manual ? 'TEST-' : '');
   const [group, setGroup] = useState<'Engine' | 'Power Train'>('Engine');
   const [componentName, setComponentName] = useState('Engine Assy');
   const [model, setModel] = useState('HD785-7');
@@ -39,9 +40,9 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
       getDocFromServer(doc(db, 'systemConfig', 'checksheets'))]).then(([products, staff, config]) => {
       if (!alive) return;
-      setCatalog(products.filter((entry) => entry.active) as Product[]);
+      setCatalog(products.filter((entry) => entry.active && (manual || !entry.id.startsWith('test-'))) as Product[]);
       setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
-      setCatalogRequired(config.data()?.enabled === true);
+      setCatalogRequired(!!manual || config.data()?.enabled === true);
       setReady(true);
     }, (cause) => { if (alive) setErrorMsg(cause.message); });
     return () => { alive = false; };
@@ -90,6 +91,10 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
+    if (Boolean(manual) !== joNumber.trim().toUpperCase().startsWith('TEST-')) {
+      setErrorMsg('Use TEST- identifiers only in the staging acceptance workspace.');
+      return;
+    }
     if (!joNumber.trim()) {
       setErrorMsg('JO Number is required.');
       return;
@@ -112,7 +117,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
         priority,
       });
 
-      setJoNumber('');
+      setJoNumber(manual ? 'TEST-' : '');
       setSerialNumber('');
       onClose();
     } catch (err: any) {
