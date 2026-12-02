@@ -85,6 +85,12 @@ export function createWorkflow(db: Firestore, uid: string) {
         const product = (await tx.get(doc(db, 'catalogProducts', input.productId))).data();
         if (!product?.active || product.group !== input.group || product.component !== input.componentName.trim() ||
           product.unitModel !== input.model.trim()) throw new Error('The selected product no longer matches the job order.');
+        for (const process of ['GLT', 'Performance'] as const) {
+          const binding = (await tx.get(doc(db, 'sheetBindings', bindingId(input.productId, process)))).data();
+          if (!binding?.sheetId || binding.productId !== input.productId || binding.process !== process) {
+            throw new Error(`Quality Engineering must publish the ${process} checksheet for this product before JO receiving.`);
+          }
+        }
       }
       tx.set(ref, {
         ...(input.productId ? { productId: input.productId } : {}),
