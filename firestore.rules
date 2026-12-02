@@ -98,10 +98,18 @@ service cloud.firestore {
         product.component == data.componentName && product.unitModel == data.model;
     }
 
+    function publishedBinding(id, process) {
+      let key = id + '--' + process;
+      let binding = get(/databases/$(database)/documents/sheetBindings/$(key)).data;
+      return binding.productId == id && binding.process == process && binding.sheetId is string &&
+        binding.sheetId == key + '--' + string(binding.revision);
+    }
+
     function validProduct(data) {
       let id = data.get('productId', null);
       return id == null ? !digitalRequired() :
-        text(id, 1, 120) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data);
+        text(id, 1, 120) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data) &&
+        publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance');
     }
 
     function pinned(run, order) {

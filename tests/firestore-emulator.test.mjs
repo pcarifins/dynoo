@@ -1,4 +1,4 @@
-import { runScenarios, stagingEnabled, stationPlan } from '../src/services/uat.ts';
+import { runScenarios, stagingEnabled, stationPlan, verifyUatProfile } from '../src/services/uat.ts';
 import assert from 'node:assert/strict';
 import { after, before, test as nodeTest } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase/app';
@@ -451,6 +451,23 @@ test('isolated UAT actors run two real workflows and cannot access operational o
   assert.equal(admin.auth.currentUser.uid, admin.uid);
 }, 30000);
 
+test('account preflight distinguishes role, station grants, profile type and server expiration', async () => {
+  const plan = stationPlan(INITIAL_WORKSTATIONS);
+  assert.deepEqual(plan, { glt: ['GLT-E', 'GLT-PT'], dyno: ['D1'], bench: ['TB1'], supervisor: [] });
+  assert.deepEqual(stationPlan([...INITIAL_WORKSTATIONS].reverse()), plan);
+  const valid = await client('verify-glt', 'operator', plan.glt, true, true);
+  const expired = await client('verify-expired', 'operator', plan.glt, true, true, Date.now() - 1000);
+  const check = (actor, asRole = 'glt', required = plan.glt) =>
+    verifyUatProfile(actor.db, actor.uid, asRole, required, plan.glt[0]);
+  assert.ok(await check(valid) instanceof Timestamp);
+  await assert.rejects(check(valid, 'supervisor', []), /role must be supervisor/);
+  await assert.rejects(check(valid, 'glt', ['WRONG']), /Missing workstation access: WRONG/);
+  await assert.rejects(check(operator), /dedicated account/);
+  await assert.rejects(check(unprovisioned), /No staff profile/);
+  await assert.rejects(check(expired), /Firestore denied.*expiration/);
+  assert.equal(admin.auth.currentUser.uid, admin.uid);
+}, 15000);
+
 test('different authenticated clients observe received JO and test finishes in live KPI feeds', async () => {
   const { subscribeKpiFeeds } = await import('../src/services/kpiFeeds.ts');
   const { witaDay, witaRange } = await import('../src/services/kpi.ts');
@@ -479,22 +496,59 @@ test('different authenticated clients observe received JO and test finishes in l
 }, 20000);
 
 test('published digital revisions pin active runs and both UAT tracks use approved sheets', async () => {
-  const { importReference, saveDraft } = await import('../src/services/catalog.ts');
+  const { importReference, listCatalog, saveDraft } = await import('../src/services/catalog.ts');
   const { publishSheet, bindingId } = await import('../src/services/checksheets.ts');
   const messages = [];
   await importReference(qaMaster.db, (line) => messages.push(line));
   assert.match(messages[0], /169 new drafts/);
   assert.match(messages[1], /17 new drafts/);
+  const [products, templates, profiles, relationships] = await Promise.all(
+    ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships']
+      .map((name) => listCatalog(admin.db, name)));
+  assert.ok([...products, ...templates, ...profiles, ...relationships].every((entry) => entry.status === 'DRAFT'));
+  const map = (entries) => new Map(entries.map((entry) => [entry.id, entry]));
+  const [productById, templateById, profileById] = [products, templates, profiles].map(map);
+  const unsupported = [];
+  for (const relationship of relationships) {
+    const product = productById.get(relationship.productId);
+    const template = templateById.get(relationship.templateId);
+    const profile = profileById.get(relationship.profileId);
+    assert.ok(product, relationship.id);
+    if (!template || !profile) {
+      unsupported.push(relationship.id);
+      continue;
+    }
+    assert.equal(product.compGroup, template.compGroup, relationship.id);
+    assert.equal(template.process, relationship.process, relationship.id);
+    assert.equal(profile.templateId, template.id, relationship.id);
+    assert.equal(profile.unitModel, product.unitModel, relationship.id);
+    assert.ok(relationship.process !== 'GLT' || product.compGroup !== 'Cylinder', relationship.id);
+  }
+  assert.deepEqual(unsupported, ['pm-ptppm-pt-wa6003-torqueconverter--Performance']);
+  assert.equal(products.filter((product) => product.compGroup === 'Cylinder').length, 38);
   const product = 'pm-engine-hd7857-engineassy';
   const bench = 'pm-ptppm-pt-gd705a5-transmission';
   const gltId = bindingId(product, 'GLT');
   assert.equal((await read(admin.db, 'catalogRelationships', gltId)).status, 'DRAFT');
   await denied(publishSheet(operator.db, operator.uid, gltId));
   await denied(saveDraft(operator.db, 'catalogProducts', 'extra', {}, 0));
-  await Promise.all([[product, 'GLT'], [bench, 'GLT'], [product, 'Performance'], [bench, 'Performance']].map(
+  const engine = await read(admin.db, 'catalogProducts', product);
+  const draftId = idFor('DRAFT-CATALOG');
+  const pending = { ...registration(draftId), productId: product, componentName: engine.component, model: engine.unitModel };
+  await assert.rejects(operator.workflow.createJobOrder(pending), /publish the GLT checksheet/);
+  await publishSheet(qaMaster.db, qaMaster.uid, gltId);
+  await assert.rejects(operator.workflow.createJobOrder(pending), /publish the Performance checksheet/);
+  await denied(setDoc(doc(operator.db, 'jobOrders', draftId), {
+    id: draftId, ...pending, customer: '', assembler: '', notes: '',
+    status: 'In GLT', gltStatus: 'Pending', performanceStatus: 'Waiting',
+    assignedStation: null, assignedStationCode: null, queueOrder: 99, createdBy: operator.uid,
+    workflowVersion: 0, gltAttempts: 0, performanceAttempts: 0, lastAttemptId: null, openMriId: null,
+    receiveDate: serverTimestamp(), updatedAt: serverTimestamp(), createdAt: serverTimestamp(),
+  }));
+  assert.equal(await job(draftId), undefined);
+  await Promise.all([[bench, 'GLT'], [product, 'Performance'], [bench, 'Performance']].map(
     ([productId, process]) => publishSheet(qaMaster.db, qaMaster.uid, bindingId(productId, process))));
   const id = idFor('PINNED');
-  const engine = await read(admin.db, 'catalogProducts', product);
   await operator.workflow.createJobOrder({ ...registration(id), productId: product, componentName: engine.component, model: engine.unitModel });
   await startGlt(id, 0);
   const pinned = (await job(id)).activeTest.sheetRevisionId;
@@ -603,7 +657,7 @@ test('certificate reads completed approved first-pass and retest attempts with s
   const productId = 'pm-engine-hd7857-engineassy';
   const product = await read(admin.db, 'catalogProducts', productId);
 
-  async function createAndFinish(id, retest) {
+  async function createAndFinish(id, retest, gltRetest = false) {
     await operator.workflow.createJobOrder({ ...registration(id), productId, componentName: product.component, model: product.unitModel });
     const test = async (testType, stationCode, workflowVersion, ng = false) => {
       const input = { joId: id, testType, stationCode, workflowVersion };
@@ -613,23 +667,31 @@ test('certificate reads completed approved first-pass and retest attempts with s
       const answers = Object.fromEntries(sheet.fields.map((field) => [field.id,
         field.kind === 'number' ? field.min ?? field.max ?? 0 : 'GOOD']));
       if (ng) {
-        const field = sheet.fields.find((candidate) => candidate.kind === 'number');
-        answers[field.id] = field.min !== null ? field.min - 1 : field.max + 1;
+        const field = sheet.fields.find((candidate) => candidate.kind === 'number' || candidate.kind === 'judgment');
+        answers[field.id] = field.kind === 'judgment' ? 'NG' : field.min !== null ? field.min - 1 : field.max + 1;
       }
       await operator.workflow.submitDigital({ ...input, workflowVersion: workflowVersion + 1, revisionId, answers, notes: 'Local verification' });
     };
     await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, id), /completed/);
-    await test('GLT', 'GLT-E', 0);
-    await supervisor.workflow.allocateWorkstation({ joId: id, workflowVersion: 2, stationCode: 'D1', queueOrder: 1 });
-    await test('Performance', 'D1', 3, retest);
+    await test('GLT', 'GLT-E', 0, gltRetest);
+    if (gltRetest) {
+      const correction = { joId: id, workflowVersion: 2, correctiveAction: 'Seal replaced during local verification' };
+      await assert.rejects(operator.workflow.authorizeRetest(correction), /role/);
+      await supervisor.workflow.authorizeRetest(correction);
+      await test('GLT', 'GLT-E', 3);
+    }
+    const base = gltRetest ? 3 : 0;
+    await supervisor.workflow.allocateWorkstation({ joId: id, workflowVersion: base + 2, stationCode: 'D1', queueOrder: 1 });
+    await test('Performance', 'D1', base + 3, retest);
     if (retest) {
       await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, id), /completed/);
-      await supervisor.workflow.authorizeRetest({ joId: id, workflowVersion: 5, correctiveAction: 'Local retest verification' });
-      await test('Performance', 'D1', 6);
+      await supervisor.workflow.authorizeRetest({ joId: id, workflowVersion: base + 5, correctiveAction: 'Local retest verification' });
+      await test('Performance', 'D1', base + 6);
     }
     const result = await loadCertificateEvidence(supervisor.db, supervisor.uid, id);
     assert.equal(result.mode, retest ? 'GOOD after retest' : 'First-pass GOOD');
-    assert.equal(result.history.length, retest ? 2 : 1);
+    assert.equal(result.history.length, 1 + Number(retest) + Number(gltRetest));
+    if (gltRetest) assert.equal(result.history.find((attempt) => attempt.retest)?.retest.authorizedByUid, supervisor.uid);
     assert.equal(result.final.id, (await job(id)).lastAttemptId);
     assert.equal(result.final.sheetRevisionId, result.sheet.id);
     assert.equal(result.final.operatorUid, operator.uid);
@@ -651,6 +713,7 @@ test('certificate reads completed approved first-pass and retest attempts with s
   await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, legacyId), /no linked final attempt/);
   const first = await createAndFinish('CERT-BROWSER-FIRST', false);
   await createAndFinish('CERT-BROWSER-RETEST', true);
+  await createAndFinish('CERT-DIGITAL-GLT-RETEST', false, true);
   await assert.rejects(loadCertificateEvidence(unprovisioned.db, unprovisioned.uid, first.joNumber), /active operational/);
   await assert.rejects(loadCertificateEvidence(inactive.db, inactive.uid, first.joNumber), /active operational/);
   await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, 'UAT-EXAMPLE'), /excluded/);
