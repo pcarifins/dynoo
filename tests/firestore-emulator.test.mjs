@@ -158,6 +158,23 @@ test('master initialization is authorized, idempotent, and creates no operationa
   assert.equal((await getDocsFromServer(collection(admin.db, 'mriRecords'))).size, 0);
 }, 20000);
 
+test('a browser without Firebase login cannot read or change operational JO or attempt records', async () => {
+  const existing = idFor('SIGNED-IN-ONLY');
+  await operator.workflow.createJobOrder(registration(existing));
+  const persisted = await job(existing);
+  const attempted = idFor('SIGNED-OUT-WRITE');
+  await denied(getDocFromServer(doc(visitor.db, 'jobOrders', existing)));
+  await denied(setDoc(doc(visitor.db, 'jobOrders', attempted), {
+    ...persisted, id: attempted, joNumber: attempted,
+    receiveDate: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await denied(updateDoc(doc(visitor.db, 'jobOrders', existing), { notes: 'signed-out write' }));
+  await denied(deleteDoc(doc(visitor.db, 'jobOrders', existing)));
+  await denied(setDoc(doc(visitor.db, 'testingAttempts', attempted), { id: attempted, joId: existing }));
+  assert.deepEqual(await job(existing), persisted);
+  assert.equal(await job(attempted), undefined);
+});
+
 test('concurrent JO registrations normalize the key and preserve the winning record', async () => {
   const id = idFor('DUPLICATE');
   const races = await Promise.allSettled([

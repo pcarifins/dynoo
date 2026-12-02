@@ -34,13 +34,20 @@ export async function downloadCertificate(evidence: CertificateEvidence, checkSe
   pdf.save(`DynoDyn-Testing-Certificate-${evidence.joNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`);
 }
 
-export function buildCertificatePdf(evidence: CertificateEvidence, fonts: Fonts, generated: Date, example = false) {
+export async function downloadDemoCertificate(evidence: CertificateEvidence) {
+  const [regular, bold] = await Promise.all([fontData(regularFont), fontData(boldFont)]);
+  buildCertificatePdf(evidence, { regular, bold }, new Date(), 'demo')
+    .save(`DynoDyn-DEMO-${evidence.joNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.pdf`);
+}
+
+export function buildCertificatePdf(evidence: CertificateEvidence, fonts: Fonts, generated: Date, example: boolean | 'demo' = false) {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', putOnlyUsedFonts: true, compress: true });
   pdf.addFileToVFS('NotoSans-Regular.ttf', fonts.regular);
   pdf.addFileToVFS('NotoSans-Bold.ttf', fonts.bold);
   pdf.addFont('NotoSans-Regular.ttf', 'Noto', 'normal');
   pdf.addFont('NotoSans-Bold.ttf', 'Noto', 'bold');
-  pdf.setProperties({ title: `Testing Certificate | ${evidence.joNumber}`, subject: 'DynoDyn recorded testing evidence' });
+  const demo = example === 'demo';
+  pdf.setProperties({ title: `Testing Certificate | ${evidence.joNumber}`, subject: demo ? 'DEMO ONLY - simulated timestamps and measurements' : 'DynoDyn recorded testing evidence' });
   pdf.setCreationDate(generated);
 
   const navy = '#142946';
@@ -72,7 +79,7 @@ export function buildCertificatePdf(evidence: CertificateEvidence, fonts: Fonts,
   pdf.setFont('Noto', 'bold').setFontSize(22).setTextColor(navy);
   pdf.text('Testing Certificate', left, 36);
   pdf.setFont('Noto', 'normal').setFontSize(10).setTextColor(blue);
-  pdf.text(example ? 'EXAMPLE ONLY - synthetic demonstration' : 'Generated from confirmed DynoDyn records', left, 44);
+  pdf.text(demo ? 'DEMO ONLY - simulated timestamps and measurements' : example ? 'EXAMPLE ONLY - synthetic demonstration' : 'Generated from confirmed DynoDyn records', left, 44);
   y = 49;
 
   table(['Job order and test identification', 'Recorded evidence'], [
@@ -87,15 +94,15 @@ export function buildCertificatePdf(evidence: CertificateEvidence, fonts: Fonts,
     ['Performance start', certificateTime(final.startedAt)],
     ['Final GOOD completion', certificateTime(evidence.finishedAt)],
     ['Lead Time from receipt', formatDuration(evidence.leadTimeMs)],
-    ['Approved template', `${sheet.name} | ${sheet.templateId} r${sheet.templateRevision}`],
-    ['Approved engineering standard', `${sheet.profileId} r${sheet.profileRevision}`],
+    [demo ? 'Simulated template' : 'Approved template', `${sheet.name} | ${sheet.templateId} r${sheet.templateRevision}`],
+    [demo ? 'Simulated standard' : 'Approved engineering standard', `${sheet.profileId} r${sheet.profileRevision}`],
     ['Pinned snapshot', sheet.id],
     ['Final attempt', `${final.id} | Performance #${final.attemptNumber}`],
     ['Generated (device clock)', certificateTime(generated)],
   ], [63, 119]);
 
   title('Final Performance measurements');
-  table(['Measurement', 'Actual', 'Unit', 'Approved limits / criteria', 'Judgment'],
+  table(['Measurement', demo ? 'Simulated value' : 'Actual', 'Unit', demo ? 'Simulated limits' : 'Approved limits / criteria', 'Judgment'],
     sheet.fields.filter((field) => Object.hasOwn(final.measurements, field.id)).map((field) => {
       const measurement = final.measurements[field.id];
       const criteria = field.kind === 'number'
@@ -130,12 +137,12 @@ export function buildCertificatePdf(evidence: CertificateEvidence, fonts: Fonts,
     pdf.setFillColor(navy).rect(0, 0, 210, 23, 'F');
     pdf.setFillColor(blue).rect(0, 23, 210, 1.2, 'F');
     pdf.setFont('Noto', 'bold').setFontSize(13).setTextColor('#FFFFFF');
-    pdf.text('KOMATSU REMANUFACTURING ASIA', left, 12);
+    pdf.text(demo ? 'DYNODYN DEMONSTRATION' : 'KOMATSU REMANUFACTURING ASIA', left, 12);
     pdf.setFont('Noto', 'normal').setFontSize(8);
-    pdf.text(example ? 'DYNODYN · EXAMPLE ONLY' : 'DYNODYN · TESTING RECORD', left, 18);
+    pdf.text(demo ? 'DEMO ONLY · SIMULATED DATA' : example ? 'DYNODYN · EXAMPLE ONLY' : 'DYNODYN · TESTING RECORD', left, 18);
     pdf.setDrawColor('#C7D2DF').line(left, 279, left + width, 279);
     pdf.setFont('Noto', 'normal').setFontSize(7.5).setTextColor(ink);
-    pdf.text('System-generated document. No manual signature or separate QA sign-off.', left, 284);
+    pdf.text(demo ? 'SIMULATED TIMESTAMPS AND MEASUREMENTS · NOT VALID FOR QA' : 'System-generated document. No manual signature or separate QA sign-off.', left, 284);
     pdf.text(`Page ${page} / ${pages}`, 196, 290, { align: 'right' });
   }
   return pdf;

@@ -1,6 +1,6 @@
 import { UatAssistant } from './components/UatAssistant';
 import { isUatOrder, stagingPage } from './services/uat';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { Navbar } from './components/Navbar';
@@ -25,13 +25,20 @@ import {
   type Feed, type FeedData, type FeedEvent,
 } from './services/db';
 import { getFirebase } from './services/firebase';
+import { demoEnabled } from './services/deployment';
+import { connectionDeadline, connectionFailure, retryDelays } from './services/connection';
 import { readStaffProfile } from './services/workflow';
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+const DemoWorkspace = lazy(() => import('./components/DemoWorkspace'));
+
 export default function App() {
+  if (demoEnabled(import.meta.env, location.origin)) {
+    return <Suspense fallback={<AccessPage><p role="status">Opening Demo Mode…</p></AccessPage>}><DemoWorkspace /></Suspense>;
+  }
   try {
     return <StaffSession firebase={getFirebase()} />;
   } catch (error) {
@@ -45,33 +52,94 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
   const [accessError, setAccessError] = useState('');
   const [sessionError, setSessionError] = useState('');
   const [accessRetry, setAccessRetry] = useState(0);
-  const [waitingForServer, setWaitingForServer] = useState(false);
-
-  useEffect(() => onAuthStateChanged(auth, (next) => {
-    setAccess(null);
-    setAccessError('');
-    setWaitingForServer(false);
-    setSessionError('');
-    setUser(next);
-  }, (error) => {
-    setAccess(null);
-    setSessionError(errorMessage(error));
-    setUser(null);
-  }), [auth]);
+  const [authRetry, setAuthRetry] = useState(0);
+  const [authTimedOut, setAuthTimedOut] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
 
   useEffect(() => {
-    if (!user) return;
-    return onSnapshot(doc(db, 'staff', user.uid), { includeMetadataChanges: true }, (snapshot) => {
-      setWaitingForServer(snapshot.metadata.fromCache);
-      if (snapshot.metadata.fromCache) return;
-      const profile = snapshot.data()?.uatOnly === true ? null : readStaffProfile(snapshot.data());
-      setAccess(profile ? { uid: user.uid, profile } : null);
-      setAccessError(profile ? '' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
-    }, (error) => {
+    const timer = window.setTimeout(() => setAuthTimedOut(true), connectionDeadline);
+    const stop = onAuthStateChanged(auth, (next) => {
+      window.clearTimeout(timer);
+      setAuthTimedOut(false);
       setAccess(null);
-      setAccessError(`Could not verify staff access. ${errorMessage(error)}`);
+      setAccessError('');
+      setReconnecting(false);
+      setSessionError('');
+      setUser(next);
+    }, () => {
+      window.clearTimeout(timer);
+      setAuthTimedOut(false);
+      setAccess(null);
+      setSessionError('Firebase Authentication could not restore your session. Sign in again.');
+      setUser(null);
     });
-  }, [db, user, accessRetry]);
+    return () => { window.clearTimeout(timer); stop(); };
+  }, [auth, authRetry]);
+
+  useEffect(() => {
+    function networkChanged() {
+      setOnline(navigator.onLine);
+      if (navigator.onLine) setAccessRetry((count) => count + 1);
+    }
+    window.addEventListener('online', networkChanged);
+    window.addEventListener('offline', networkChanged);
+    return () => {
+      window.removeEventListener('online', networkChanged);
+      window.removeEventListener('offline', networkChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user || !online) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    let timer: number | undefined;
+    let attempts = 0;
+    setAccessError('');
+    function failed(error: unknown) {
+      if (disposed) return;
+      window.clearTimeout(timer);
+      stop?.();
+      const failure = connectionFailure(error);
+      if (failure.retry && attempts < retryDelays.length) {
+        setReconnecting(true);
+        timer = window.setTimeout(listen, retryDelays[attempts++]);
+      } else {
+        setAccess(null);
+        setReconnecting(false);
+        setAccessError(failure.message);
+      }
+    }
+    function listen() {
+      if (disposed || !user) return;
+      const deadline = () => window.setTimeout(() => failed({ code: 'deadline-exceeded' }), connectionDeadline);
+      timer = deadline();
+      stop = onSnapshot(doc(db, 'staff', user.uid), { includeMetadataChanges: true }, (snapshot) => {
+        if (disposed) return;
+        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+          if (timer === undefined) timer = deadline();
+          return;
+        }
+        window.clearTimeout(timer);
+        timer = undefined;
+        attempts = 0;
+        setReconnecting(false);
+        const raw = snapshot.data();
+        const profile = raw?.uatOnly === true ? null : readStaffProfile(raw);
+        setAccess(profile ? { uid: user.uid, profile } : null);
+        setAccessError(profile ? '' : 'This account has no active staff profile. Contact your DynoDyn administrator.');
+      }, failed);
+    }
+    listen();
+    return () => { disposed = true; window.clearTimeout(timer); stop?.(); };
+  }, [db, user, accessRetry, online]);
+
+  function reconnect() {
+    setReconnecting(true);
+    setAccessError('');
+    setAccessRetry((count) => count + 1);
+  }
 
   async function endSession() {
     setSessionError('');
@@ -82,21 +150,28 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
     }
   }
 
-  if (user === undefined) return <AccessPage><p role="status">Checking your session…</p></AccessPage>;
+  if (user === undefined) return <AccessPage>
+    <p role="status">{online ? 'Connecting' : 'Offline'}</p>
+    {authTimedOut ? <><p role="alert">Firebase Authentication did not restore your session in time. Check your connection and retry.</p>
+      <button onClick={() => { setAuthTimedOut(false); setAuthRetry((count) => count + 1); }}>Reconnect</button></> :
+      <p>Checking your session…</p>}
+  </AccessPage>;
   if (!user) return <StaffSignIn auth={auth} sessionError={sessionError} />;
   if (!access || access.uid !== user.uid) {
     return (
       <AccessPage>
-        <p role={accessError ? 'alert' : 'status'}>{accessError || (waitingForServer ? 'Waiting for Firestore to confirm staff access…' : 'Verifying staff access with Firestore…')}</p>
+        <p role="status">{!online ? 'Offline' : reconnecting ? 'Reconnecting' : accessError ? 'Connection check ended' : 'Connecting'}</p>
+        <p role={accessError || !online ? 'alert' : undefined}>{!online ? 'You are offline. Restore your connection to verify staff access.' :
+          accessError || 'Verifying staff access with Firestore…'}</p>
         <div className="flex gap-4 text-sm font-semibold">
           <button onClick={endSession}>Sign out</button>
-          {accessError && <button onClick={() => { setAccessError(''); setAccessRetry((value) => value + 1); }}>Retry access check</button>}
+          <button disabled={!online} onClick={reconnect}>Reconnect</button>
         </div>
         {sessionError && <p role="alert" className="text-sm text-red-700">{sessionError}</p>}
       </AccessPage>
     );
   }
-  return <ServerClock key={access.uid} uid={access.uid}><Workspace key={access.profile.role} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} /></ServerClock>;
+  return <ServerClock key={access.uid} uid={access.uid}><Workspace key={access.profile.role} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
 }
 
 const feedNames: Record<Feed, string> = {
@@ -104,14 +179,16 @@ const feedNames: Record<Feed, string> = {
   templates: 'Checksheets',
 };
 
-function Workspace({ uid, profile, onSignOut, sessionError }: {
+function Workspace({ uid, profile, onSignOut, sessionError, onReconnect }: {
   uid: string;
   profile: StaffProfile;
   onSignOut: () => void;
+  onReconnect: () => void;
   sessionError: string;
 }) {
   const [feeds, setFeeds] = useState<Partial<Record<Feed, FeedEvent>>>({});
   const [retry, setRetry] = useState(0);
+  const [feedTimedOut, setFeedTimedOut] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [stationCode, setStationCode] = useState('');
   const [view, setView] = useState('dashboard');
@@ -167,8 +244,21 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
   const synced = feedValues.length === Object.keys(feedNames).length &&
     feedValues.every((event) => 'fromCache' in event && !event.fromCache && !event.pending);
   const cached = feedValues.some((event) => 'fromCache' in event && event.fromCache);
-  const connection = !online ? 'Offline' : failed.length ? 'Firestore error' :
-    synced ? (pending ? 'Connected' : 'Connected · synced') : cached ? 'Cached data · waiting for Firestore' : 'Connecting to Firestore…';
+  useEffect(() => {
+    setFeedTimedOut(false);
+    if (synced || !online) return;
+    const timer = window.setTimeout(() => setFeedTimedOut(true), connectionDeadline);
+    return () => window.clearTimeout(timer);
+  }, [online, retry, synced]);
+
+  const connection = !online ? 'Offline' : synced ? 'Connected · synced' : pending && !cached && !failed.length ? 'Connected' :
+    failed.length || cached || retry > 0 || feedTimedOut ? 'Reconnecting' : 'Connecting';
+
+  function reconnectFeeds() {
+    onReconnect();
+    setFeeds({});
+    setRetry((count) => count + 1);
+  }
 
   function selectView(next: string) {
     if ((next === 'supervisor' || next === 'retest') && !canDispatch) return;
@@ -241,7 +331,8 @@ function Workspace({ uid, profile, onSignOut, sessionError }: {
           </div>
         </div>
         {failed.map((event) => 'error' in event && <p key={event.feed} role="alert" className="text-sm text-red-700">{feedNames[event.feed]}. {event.error}</p>)}
-        {failed.length > 0 && <button type="button" onClick={() => { setFeeds({}); setRetry((count) => count + 1); }} className="text-sm underline">Retry Firestore listeners</button>}
+        {feedTimedOut && !failed.length && <p role="alert" className="text-sm text-amber-900">Firestore has not confirmed the workspace data. Check your network and reconnect. Cached rows may be stale.</p>}
+        {!synced && online && <button type="button" onClick={reconnectFeeds} className="text-sm underline">Reconnect</button>}
         {(actionError || sessionError) && <p role="alert" className="text-sm text-red-700">{actionError || sessionError}</p>}
         {actionMessage && <p role="status" className="text-sm text-emerald-700">{actionMessage}</p>}
         {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}

@@ -1,4 +1,5 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp } from 'firebase/app';
+import { demoEnabled, firestoreTransport } from './deployment';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore, memoryLocalCache } from 'firebase/firestore';
 
@@ -34,8 +35,12 @@ export function readFirebaseConfig(env: PublicEnvironment) {
 
 function createFirebase() {
   const { options, databaseId } = readFirebaseConfig(import.meta.env ?? {});
-  const app = initializeApp(options);
-  const settings = { localCache: memoryLocalCache() };
+  const app = getApps().find((entry) => entry.name === '[DEFAULT]') ?? initializeApp(options);
+  if (app.options.projectId !== options.projectId || app.options.appId !== options.appId ||
+      app.options.authDomain !== options.authDomain || app.options.apiKey !== options.apiKey) {
+    throw new Error('The running Firebase app does not match this build. Reload DynoDyn.');
+  }
+  const settings = { localCache: memoryLocalCache(), ...firestoreTransport(import.meta.env.VITE_FIRESTORE_FORCE_LONG_POLLING) };
   return {
     auth: getAuth(app),
     db: databaseId === '(default)'
@@ -47,5 +52,8 @@ function createFirebase() {
 let firebase: ReturnType<typeof createFirebase> | undefined;
 
 export function getFirebase() {
+  if (typeof location !== 'undefined' && demoEnabled(import.meta.env, location.origin)) {
+    throw new Error('Firebase is unavailable in Demo Mode.');
+  }
   return firebase ??= createFirebase();
 }
