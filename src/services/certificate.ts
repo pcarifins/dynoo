@@ -1,5 +1,5 @@
 import {
-  collection, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query, startAfter, Timestamp, where,
+  collection, runTransaction, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query, startAfter, Timestamp, where,
   type DocumentData, type Firestore, type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { evaluateSheet, type Sheet } from './checksheets';
@@ -126,6 +126,10 @@ const canonicalId = (id: unknown): id is string => recorded(id) && !id.includes(
 
 export async function verifyCertificateStaff(db: Firestore, uid: string) {
   const staff = (await getDocFromServer(doc(db, 'staff', uid))).data();
+  if (staff?.manualOnly === true) {
+    // Master reads require a currently authorized device, including server-side switch and expiry.
+    await runTransaction(db, (tx) => tx.get(doc(db, 'systemConfig', 'checksheets')));
+  }
   requireEvidence(readStaffProfile(staff) && staff?.uatOnly !== true, 'An active operational staff account is required.');
 }
 

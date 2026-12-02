@@ -40,8 +40,10 @@ function Selector({ label, items, value, choose }: {
   </label>;
 }
 
+import { OperationsOverview } from './OperationsOverview';
+import type { OrderScope } from '../services/operationalQueries';
 export function DashboardView(props: {
-  activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
+  scope: OrderScope; activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
   onNavigateToGlt: () => void; onNavigateToPerf: () => void; onOpenNewJo?: () => void; onNavigateToCapacity: () => void;
 }) {
   const [from, setFrom] = useState(() => witaDay(Date.now() - 6 * 86400000));
@@ -92,8 +94,9 @@ export function DashboardView(props: {
   </div>;
 }
 
-function Analytics({ activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry }: {
-  activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
+function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry }: {
+  scope: OrderScope; activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
+  onNavigateToGlt: () => void; onNavigateToPerf: () => void;
   range: Range; grain: Grain; dimension: Dimension; filters: Filters; setFilters: (filters: Filters) => void; retry: () => void;
 }) {
   const { db } = getFirebase();
@@ -103,7 +106,7 @@ function Analytics({ activeOrders, workstations, activeReady, synced, range, gra
   const [trendPage, setTrendPage] = useState(0);
   const [agingPage, setAgingPage] = useState(0);
   const now = useServerNow();
-  useEffect(() => subscribeKpiFeeds(db, range, setFeed), [db, range]);
+  useEffect(() => subscribeKpiFeeds(db, range, setFeed, scope), [db, range, scope]);
 
   const known = new Set([...activeOrders, ...feed.data.received, ...feed.data.completed].map((job) => job.id));
   const missing = [...new Set(feed.data.attempts.map((attempt) => attempt.joId))]
@@ -113,17 +116,17 @@ function Analytics({ activeOrders, workstations, activeReady, synced, range, gra
     let alive = true;
     setJoinError('');
     const ids = missing.split('\n');
-    loadAttemptOrders(db, ids).then((jobs) => {
+    loadAttemptOrders(db, ids, scope).then((jobs) => {
       if (!alive) return;
       const byId = new Map(jobs.map((job) => [job.id, job]));
       setRelated((old) => ({ ...old, ...Object.fromEntries(ids.map((id) => [id, byId.get(id) ?? null])) }));
     }, (error) => { if (alive) setJoinError(error.message); });
     return () => { alive = false; };
-  }, [db, missing, feed.loading, feed.cached, feed.error]);
+  }, [db, scope, missing, feed.loading, feed.cached, feed.error]);
 
-  const data = useMemo(() => calculateKpis({ ...feed.data, active: activeOrders, stations: workstations,
+  const data = useMemo(() => calculateKpis({ scope, ...feed.data, active: activeOrders, stations: workstations,
     related: Object.values(related).filter((job): job is JobOrder => !!job), range, now, filters, grain, dimension }),
-    [feed.data, activeOrders, workstations, related, range, now, filters, grain, dimension]);
+    [scope, feed.data, activeOrders, workstations, related, range, now, filters, grain, dimension]);
   const periodReady = !feed.loading && !feed.error;
   const partial = feed.truncated.length > 0 || !!missing;
   const dates = `${witaDay(range.fromMs)} to ${witaDay(range.toMs - 1)} WITA`;
@@ -141,6 +144,9 @@ function Analytics({ activeOrders, workstations, activeReady, synced, range, gra
   }
 
   return <div className="space-y-4">
+    {activeReady && <OperationsOverview active={data.activeAging.map(({job}) => job)} now={now} finishGltCount={display(data.gltCompleted)}
+      finishPerfCount={display(data.completed)} lead={periodReady ? formatDuration(data.durations.total.average) : '—'}
+      aging={formatDuration(data.durations.aging.average)} onNavigateToGlt={onNavigateToGlt} onNavigateToPerf={onNavigateToPerf} />}
     <section className={panel} aria-label="Data coverage and freshness">
       <p role="status" className="text-sm font-semibold">
         {dates} · {feed.loading ? 'Loading report' : feed.error ? 'Report unavailable' : feed.pending ? 'Writes pending confirmation' :

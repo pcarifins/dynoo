@@ -1,0 +1,280 @@
+{
+  "catalogProducts": {
+    "test-engine": {
+      "active": true,
+      "group": "Engine",
+      "compGroup": "Engine",
+      "component": "TEST Engine assembly",
+      "unitModel": "TEST-ENGINE"
+    },
+    "test-bench": {
+      "active": true,
+      "group": "Power Train",
+      "compGroup": "PT-PPM",
+      "component": "TEST Transmission",
+      "unitModel": "TEST-BENCH"
+    }
+  },
+  "catalogTemplates": {
+    "test-engine--GLT-sheet": {
+      "name": "TEST ONLY Engine assembly GLT",
+      "process": "GLT",
+      "compGroup": "Engine",
+      "sections": [
+        {
+          "items": [
+            {
+              "id": "observation",
+              "itemName": "Acceptance exercise result",
+              "inputType": "GOOD / NOT GOOD",
+              "mandatory": true
+            }
+          ]
+        }
+      ]
+    },
+    "test-engine--Performance-sheet": {
+      "name": "TEST ONLY Engine assembly Performance",
+      "process": "Performance",
+      "compGroup": "Engine",
+      "sections": [
+        {
+          "items": [
+            {
+              "id": "observation",
+              "itemName": "Acceptance exercise result",
+              "inputType": "GOOD / NOT GOOD",
+              "mandatory": true
+            },
+            {
+              "id": "reading1",
+              "itemName": "Test input 1",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading2",
+              "itemName": "Test input 2",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading3",
+              "itemName": "Test input 3",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading4",
+              "itemName": "Test input 4",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading5",
+              "itemName": "Test input 5",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading6",
+              "itemName": "Test input 6",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading7",
+              "itemName": "Test input 7",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            }
+          ]
+        }
+      ]
+    },
+    "test-bench--GLT-sheet": {
+      "name": "TEST ONLY Transmission GLT",
+      "process": "GLT",
+      "compGroup": "PT-PPM",
+      "sections": [
+        {
+          "items": [
+            {
+              "id": "observation",
+              "itemName": "Acceptance exercise result",
+              "inputType": "GOOD / NOT GOOD",
+              "mandatory": true
+            }
+          ]
+        }
+      ]
+    },
+    "test-bench--Performance-sheet": {
+      "name": "TEST ONLY Transmission Performance",
+      "process": "Performance",
+      "compGroup": "PT-PPM",
+      "sections": [
+        {
+          "items": [
+            {
+              "id": "observation",
+              "itemName": "Acceptance exercise result",
+              "inputType": "GOOD / NOT GOOD",
+              "mandatory": true
+            },
+            {
+              "id": "reading1",
+              "itemName": "Test input 1",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading2",
+              "itemName": "Test input 2",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading3",
+              "itemName": "Test input 3",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading4",
+              "itemName": "Test input 4",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading5",
+              "itemName": "Test input 5",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading6",
+              "itemName": "Test input 6",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            },
+            {
+              "id": "reading7",
+              "itemName": "Test input 7",
+              "inputType": "NUMERIC",
+              "mandatory": true,
+              "validation": "RANGE",
+              "minimumValue": 0,
+              "maximumValue": 1,
+              "unit": "test units"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "catalogStandards": {
+    "test-engine--GLT-standard": {
+      "name": "TEST ONLY GLT",
+      "unitModel": "TEST-ENGINE",
+      "templateId": "test-engine--GLT-sheet",
+      "checkingPointStandards": []
+    },
+    "test-engine--Performance-standard": {
+      "name": "TEST ONLY Performance",
+      "unitModel": "TEST-ENGINE",
+      "templateId": "test-engine--Performance-sheet",
+      "checkingPointStandards": []
+    },
+    "test-bench--GLT-standard": {
+      "name": "TEST ONLY GLT",
+      "unitModel": "TEST-BENCH",
+      "templateId": "test-bench--GLT-sheet",
+      "checkingPointStandards": []
+    },
+    "test-bench--Performance-standard": {
+      "name": "TEST ONLY Performance",
+      "unitModel": "TEST-BENCH",
+      "templateId": "test-bench--Performance-sheet",
+      "checkingPointStandards": []
+    }
+  },
+  "catalogRelationships": {
+    "test-engine--GLT": {
+      "productId": "test-engine",
+      "templateId": "test-engine--GLT-sheet",
+      "profileId": "test-engine--GLT-standard",
+      "process": "GLT"
+    },
+    "test-engine--Performance": {
+      "productId": "test-engine",
+      "templateId": "test-engine--Performance-sheet",
+      "profileId": "test-engine--Performance-standard",
+      "process": "Performance"
+    },
+    "test-bench--GLT": {
+      "productId": "test-bench",
+      "templateId": "test-bench--GLT-sheet",
+      "profileId": "test-bench--GLT-standard",
+      "process": "GLT"
+    },
+    "test-bench--Performance": {
+      "productId": "test-bench",
+      "templateId": "test-bench--Performance-sheet",
+      "profileId": "test-bench--Performance-standard",
+      "process": "Performance"
+    }
+  }
+}

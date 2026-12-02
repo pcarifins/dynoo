@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore, runTransaction, getDocFromServer, getDocsFromServer, collection, doc, setDoc, terminate } from 'firebase/firestore';
+import { createWorkflow } from '../src/services/workflow.ts';
+import { saveDraft } from '../src/services/catalog.ts';
+import { publishSheet } from '../src/services/checksheets.ts';
+import { subscribeKpiFeeds } from '../src/services/kpiFeeds.ts';
+import { calculateKpis, witaRange, witaDay } from '../src/services/kpi.ts';
+import { loadCertificateEvidence } from '../src/services/certificate.ts';
+import { subscribeWorkspace } from '../src/services/db.ts';
+
+const projectId = 'dynodyn-staging';
+const endpoint = '127.0.0.1:49111';
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST, endpoint);
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:49110');
+assert.equal(process.env.GCLOUD_PROJECT, projectId);
+const apps = [];
+async function actor(password = false) {
+  const app = initializeApp({projectId, apiKey: 'demo-key'}, crypto.randomUUID());
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, 'http://127.0.0.1:49110', {disableWarnings:true});
+  const db = getFirestore(app);
+  connectFirestoreEmulator(db, '127.0.0.1', 49111);
+  apps.push({app,db});
+  const {user} = password ? await createUserWithEmailAndPassword(auth, 'acceptance@example.test',crypto.randomUUID()) : await signInAnonymously(auth);
+  return {uid:user.uid, db, flow:createWorkflow(db,user.uid)};
+}
+async function write(path, fields) {
+  const response = await fetch('http://' + endpoint + '/v1/projects/' + projectId + '/databases/(default)/documents/' + path, {
+    method:'PATCH', headers:{Authorization:'Bearer owner','Content-Type':'application/json'}, body:JSON.stringify({fields})});
+  assert.ok(response.ok, await response.text());
+}
+async function grant(actor,role,stations=[],expires=Date.now()+3600000) {
+  await write('staff/'+actor.uid,{role:{stringValue:role},displayName:{stringValue:role},active:{booleanValue:true},
+    manualOnly:{booleanValue:role!=='admin'},expiresAt:{timestampValue:new Date(expires).toISOString()},
+    stationCodes:{arrayValue:{values:stations.map(stringValue=>({stringValue}))}}});
+}
+const denied = (promise) => assert.rejects(promise,{code:'permission-denied'});
+test('authorized devices complete shared TEST orders, reconcile live metrics and lose access on expiry or revocation', async () => {
+ try {
+  const admin = await actor(true), operator = await actor(), supervisor = await actor();
+  await grant(admin,'admin');
+  await admin.flow.initializeMasterData();
+  const list = () => getDocsFromServer(collection(operator.db,'workstations'));
+  await denied(list());
+  await denied(setDoc(doc(operator.db,'staff',operator.uid),{active:true, role:'admin'}));
+  await grant(operator,'operator',['GLT-E','D1']); await grant(supervisor,'supervisor');
+  await denied(list());
+  await write('systemConfig/manualAccess',{enabled:{booleanValue:true}});
+  await list();
+  await denied(getDocsFromServer(collection(operator.db,'jobOrders')));
+  await denied(getDocFromServer(doc(operator.db,'jobOrders','ORDINARY-1')));
+  const drafts = JSON.parse(readFileSync(new URL('../docs/phase-7/test-only-drafts.json',import.meta.url)));
+  for(const [table,records] of Object.entries(drafts))
+    for(const [id,record] of Object.entries(records)) await saveDraft(admin.db,table,id,record,0);
+  for(const id of Object.keys(drafts.catalogRelationships)) await publishSheet(admin.db,admin.uid,id);
+  const joId='TEST-PHASE7';
+  await operator.flow.createJobOrder({joNumber:joId, productId:'test-engine',model:'TEST-ENGINE',componentName:'TEST Engine assembly',serialNumber:'ACCEPTANCE', group:'Engine',priority:'Normal'});
+  let version=0;
+  const finish = async (testType,stationCode,result) => {
+    const input={joId,testType,stationCode,workflowVersion:version++};
+    await operator.flow.startTest(input);
+    await operator.flow.submitDigital({...input, workflowVersion:version++,revisionId:'test-engine--'+testType+'--1',answers:{observation:result,...(testType==='Performance'?Object.fromEntries(Array.from({length:7},(_,i)=>['reading'+(i+1),1])):{})},notes:'Manual session test'});
+  };
+  await finish('GLT','GLT-E','GOOD');
+  await supervisor.flow.allocateWorkstation({joId,workflowVersion:version++,stationCode:'D1',queueOrder:1});
+  await finish('Performance','D1','NG');
+  await supervisor.flow.authorizeRetest({joId,workflowVersion:version++,correctiveAction:'Acceptance retest'});
+  await finish('Performance','D1','GOOD');
+  const evidence=await loadCertificateEvidence(operator.db,operator.uid,joId);
+  assert.equal(evidence.mode,'GOOD after retest');
+  const range=witaRange(witaDay(Date.now()),witaDay(Date.now()));
+  for(const scope of ['manual','operations']) {
+    const db=scope==='manual'?supervisor.db:admin.db;
+    const feed=await new Promise((resolve,reject)=>{
+      const stop=subscribeKpiFeeds(db,range,f=>{
+        if(f.error) {stop(); reject(Error(f.error));}
+        else if(!f.loading&&!f.cached){stop();resolve(f.data);}
+      },scope);
+    });
+    const kpi=calculateKpis({...feed,related:[],active:[],stations:[],range,scope,grain:'day',dimension:'group',filters:{group:'',model:'',product:''}});
+    assert.equal(kpi.completed,scope==='manual'?1:0); assert.equal(kpi.received,kpi.completed);
+  }
+  await new Promise((resolve,reject)=>{
+    const ready=new Set();
+    const stop=subscribeWorkspace(e=>{
+      if(e.error){stop(); reject(Error(e.error));}
+      else if(!e.fromCache){ready.add(e.feed);if(ready.size===4){stop();resolve();}}
+    },operator.db,'manual');
+  });
+  await grant(operator,'operator',['D1'],Date.now()-60000); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
+  await grant(operator,'operator',['D1']); await write('systemConfig/manualAccess',{enabled:{booleanValue:false}}); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
+ } finally { await Promise.all(apps.map(async ({app,db})=>{await terminate(db);await deleteApp(app);})); }
+},{timeout:60000});

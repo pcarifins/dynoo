@@ -1,5 +1,5 @@
 import { getApps, initializeApp } from 'firebase/app';
-import { demoEnabled, firestoreTransport } from './deployment';
+import { firestoreTransport } from './deployment';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore, memoryLocalCache } from 'firebase/firestore';
 
@@ -35,6 +35,7 @@ export function readFirebaseConfig(env: PublicEnvironment) {
 
 function createFirebase() {
   const { options, databaseId } = readFirebaseConfig(import.meta.env ?? {});
+  if (options.projectId !== 'dynodyn-staging' || databaseId !== '(default)') throw new Error('This release requires the dedicated staging project and default database.');
   const app = getApps().find((entry) => entry.name === '[DEFAULT]') ?? initializeApp(options);
   if (app.options.projectId !== options.projectId || app.options.appId !== options.appId ||
       app.options.authDomain !== options.authDomain || app.options.apiKey !== options.apiKey) {
@@ -52,8 +53,5 @@ function createFirebase() {
 let firebase: ReturnType<typeof createFirebase> | undefined;
 
 export function getFirebase() {
-  if (typeof location !== 'undefined' && demoEnabled(import.meta.env, location.origin)) {
-    throw new Error('Firebase is unavailable in Demo Mode.');
-  }
   return firebase ??= createFirebase();
 }

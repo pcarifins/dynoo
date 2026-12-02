@@ -3,7 +3,8 @@ import type { JobOrder, TestingAttempt, Workstation } from '../types';
 
 const dayMs = 86400000;
 const witaOffset = 8 * 3600000;
-export const operationalId = (id: string) => !id.startsWith('UAT-');
+import { inScope, type OrderScope } from './operationalQueries';
+export const operationalId = (id: string) => inScope(id);
 export const witaDay = (ms: number) => new Date(ms + witaOffset).toISOString().slice(0, 10);
 
 export function witaRange(from: string, through: string) {
@@ -68,11 +69,12 @@ export type Dimension = 'group' | 'product' | 'model' | 'station';
 export type Filters = { group: string; product: string; model: string };
 
 export function calculateKpis(input: {
-  received: JobOrder[]; completed: JobOrder[]; active: JobOrder[]; attempts: TestingAttempt[];
+  scope?: OrderScope; received: JobOrder[]; completed: JobOrder[]; active: JobOrder[]; attempts: TestingAttempt[];
   related: JobOrder[]; stations: Workstation[]; range: Range; now?: number;
   filters: Filters; grain: Grain; dimension: Dimension;
 }) {
   const { range, now, filters, grain, dimension } = input;
+  const operationalId = (id: string) => inScope(id, input.scope);
   const allJobs = new Map(unique([...input.related, ...input.received, ...input.completed, ...input.active]).map((job) => [job.id, job]));
   const product = (job: JobOrder) => job.productId || job.componentName || 'Unknown product';
   const compatible = (job?: JobOrder) => (!filters.group || job?.group === filters.group) &&
@@ -153,6 +155,7 @@ export function calculateKpis(input: {
   });
   const operational = [...allJobs.values()].filter((j) => operationalId(j.id));
   return {
+    gltCompleted: new Set(attempts.filter((a) => a.testType === 'GLT' && a.overallResult === 'GOOD').map((a) => a.joId)).size,
     received: received.length, completed: completed.length, active: active.length,
     ngOrders: new Set(attempts.filter((a) => a.overallResult === 'NG').map((a) => a.joId)).size,
     awaitingRetest: active.filter((j) => ['Retest Review', 'MRI Review'].includes(j.status)).length,

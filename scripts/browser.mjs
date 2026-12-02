@@ -1,0 +1,234 @@
+import { execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { build, preview } from 'vite';
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const capture = process.env.DYNODYN_SCREENSHOTS;
+const scratch = mkdtempSync(join(tmpdir(), 'dynodyn-browser-'));
+const browserBuild = join(scratch, 'dist');
+const projectId = 'demo-dynodyn-phase1';
+const authOrigin = 'http://127.0.0.1:49110';
+const dataOrigin = 'http://127.0.0.1:49111';
+const normalOrigin = 'http://127.0.0.1:4173';
+const browserOrigin = 'http://127.0.0.1:4183';
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:49111');
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:49110');
+assert.equal(process.env.GCLOUD_PROJECT, projectId);
+const password = crypto.randomUUID();
+const label = crypto.randomUUID().slice(0, 8);
+const orderId = 'BROWSER-' + label.toUpperCase();
+
+Object.assign(process.env, {
+  VITE_FIREBASE_API_KEY: 'AIza' + 'a'.repeat(35),
+  VITE_FIREBASE_AUTH_DOMAIN: projectId + '.firebaseapp.com',
+  VITE_FIREBASE_PROJECT_ID: projectId,
+  VITE_FIREBASE_APP_ID: '1:1:web:abc123',
+  VITE_FIREBASE_FIRESTORE_DATABASE_ID: '(default)',
+});
+
+await build({
+  root,
+  build: { outDir: browserBuild, emptyOutDir: true },
+  plugins: [{
+    name: 'connect local demo emulators for the browser smoke test',
+    enforce: 'pre',
+    transform(source, id) {
+      if (id !== root + '/src/services/firebase.ts') return;
+      assert(source.includes('auth: getAuth(app),'));
+      return "import { connectAuthEmulator } from 'firebase/auth'; import { connectFirestoreEmulator } from 'firebase/firestore';\n" +
+        source.replace("options.projectId !== 'dynodyn-staging'", "options.projectId !== 'demo-dynodyn-phase1'").replace("  return {\n    auth: getAuth(app),\n    db: databaseId === '(default)'\n      ? initializeFirestore(app, settings)\n      : initializeFirestore(app, settings, databaseId),\n  };",
+          "  const auth = getAuth(app); const db = initializeFirestore(app, settings);\n" +
+          "  if (options.projectId !== 'demo-dynodyn-phase1') throw new Error('Test Firebase project mismatch');\n" +
+          "  connectAuthEmulator(auth, 'http://127.0.0.1:49110', {disableWarnings: true});\n" +
+          "  connectFirestoreEmulator(db, '127.0.0.1', 49111);\n" +
+          "  return { auth, db };");
+    },
+  }],
+});
+
+const normal = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 4173, strictPort: true } });
+const instrumented = await preview({ root, configFile: false, build: { outDir: browserBuild }, preview: { host: '127.0.0.1', port: 4183, strictPort: true } });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox', '--disable-background-networking'] });
+const errors = [];
+
+async function pageAt(origin) {
+  const context = await browser.newContext({ viewport: { width: 1480, height: 920 }, serviceWorkers: 'block' });
+  const allowed = new Set([origin, ...(origin === browserOrigin ? [authOrigin, dataOrigin] : [])]);
+  await context.route('**/*', (route) => allowed.has(new URL(route.request().url()).origin) ? route.continue() : route.abort('blockedbyclient'));
+  await context.routeWebSocket('**/*', (route) => route.close());
+  const page = await context.newPage();
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(origin + '/');
+  return { page, context };
+}
+
+async function provision(role, stationCodes = []) {
+  const email = `browser-${role}-${label}@example.test`;
+  const signup = await fetch(authOrigin + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, returnSecureToken: true }),
+  });
+  assert.equal(signup.status, 200, await signup.clone().text());
+  const { localId } = await signup.json();
+  if (role !== 'unprovisioned') {
+    const response = await fetch(dataOrigin + `/v1/projects/${projectId}/databases/(default)/documents/staff?documentId=${localId}`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: {
+        role: { stringValue: role }, active: { booleanValue: true }, displayName: { stringValue: 'Browser ' + role },
+        stationCodes: { arrayValue: { values: stationCodes.map((code) => ({ stringValue: code })) } },
+      } }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+  return { email, localId };
+}
+
+async function login(page, email) {
+  await page.getByRole('heading', { name: 'Staff sign-in' }).waitFor();
+  await page.getByLabel('Staff email').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+try {
+  const { page: missing } = await pageAt(normalOrigin);
+  await missing.getByRole('alert').filter({ hasText: /Missing or invalid Firebase configuration/ }).waitFor();
+  assert.equal(await missing.getByRole('button', { name: 'Sign in' }).count(), 0);
+  console.log('PASS production build fails visibly and safely with missing Firebase configuration');
+
+  const unprovisioned = await provision('unprovisioned');
+  const admin = await provision('admin');
+  const operator = await provision('operator', ['GLT-E', 'D1']);
+  const { page: out } = await pageAt(browserOrigin);
+  await login(out, unprovisioned.email);
+  await out.getByRole('alert').filter({ hasText: /no active staff profile/ }).waitFor();
+  await out.getByRole('button', { name: 'Sign out' }).click();
+  await out.getByRole('heading', { name: 'Staff sign-in' }).waitFor();
+  console.log('PASS staff-only browser sign-in and sign-out');
+
+  const { page: adminPage } = await pageAt(browserOrigin);
+  await login(adminPage, admin.email);
+  await adminPage.getByText('Connected · synced', { exact: true }).waitFor();
+  await adminPage.getByText(/Firestore synchronized/).waitFor();
+  await adminPage.getByRole('heading', { name: 'Lead Time and quality' }).waitFor();
+  if (capture) await adminPage.screenshot({path: join(capture,'desktop.png')});
+  assert.equal(await adminPage.getByRole('button',{name:'UAT Assistant'}).count(),0);
+  for (const width of [390, 768]) {
+    await adminPage.setViewportSize({width, height: 870});
+    await adminPage.getByRole('heading', { name: 'Trends' }).waitFor();
+    if (capture) await adminPage.screenshot({path: join(capture,width + '.png')});
+    const dimensions = await adminPage.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+    assert.equal(dimensions.scroll, dimensions.width, `Page overflow at ${width}px`);
+  }
+  await adminPage.setViewportSize({width: 1480, height: 920});
+  await adminPage.getByLabel('Trend period').selectOption('week');
+  await adminPage.getByLabel('Trend breakdown').selectOption('station');
+  await adminPage.getByRole('button', { name: 'Apply date range' }).click();
+  console.log('PASS dashboard reporting controls and mobile/tablet layouts');
+  await adminPage.getByRole('button', { name: 'JO Pipeline' }).click();
+  for (const [id, expected] of [['CERT-BROWSER-FIRST', 'First-pass GOOD'], ['CERT-BROWSER-RETEST', 'GOOD after retest']]) {
+    await adminPage.getByRole('button', { name: id, exact: true }).click();
+    const download = adminPage.waitForEvent('download');
+    await adminPage.getByRole('button', { name: 'Download PDF' }).click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), `DynoDyn-Testing-Certificate-${id}.pdf`);
+    const path = join(scratch, id + '.pdf');
+    await file.saveAs(path);
+    const text = execFileSync('pdftotext', ['-layout', path, '-'], {encoding: 'utf8'});
+    const metadata = execFileSync('pdfinfo', [path], {encoding: 'utf8'});
+    assert(text.includes(expected) && text.includes('Final Performance measurements') &&
+      text.includes('Approved engineering standard') && text.includes('WITA'));
+    assert.match(metadata, /Page size:.*A4/);
+    assert(Number(metadata.match(/Pages:\s+(\d+)/)[1]) >= 2);
+    if (id.endsWith('RETEST')) assert(text.includes('Final retest authorization') && text.includes('Local retest verification'));
+    await adminPage.getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  await adminPage.getByRole('button', { name: 'CERT-BROWSER-LEGACY', exact: true }).click();
+  await adminPage.getByRole('button', { name: 'Download PDF' }).click();
+  await adminPage.getByRole('alert').filter({hasText: /Certificate unavailable.*no linked final attempt/}).waitFor();
+  await adminPage.getByRole('button', { name: 'Close', exact: true }).click();
+  console.log('PASS browser downloads verified first-pass and retest A4 PDFs with annex; legacy order blocked');
+  await adminPage.getByRole('button', { name: 'Initialize master data' }).click();
+  await adminPage.getByRole('status').filter({ hasText: /already initialized|Created .* master-data records/ }).waitFor();
+
+  await adminPage.getByRole('button', { name: 'Admin Center' }).click();
+  await adminPage.getByRole('heading', { name: 'Admin Center' }).waitFor();
+  await adminPage.getByRole('button', {name: /ENGINE ASSY HD785-7/}).first().waitFor();
+  await adminPage.getByRole('button', { name: 'Staff and User Management' }).click();
+  await adminPage.getByRole('link', { name: 'Open Firebase Authentication users' }).waitFor();
+  console.log('PASS Admin Center shows imported products and console staff management');
+  const { page: operatorPage, context: operatorContext } = await pageAt(browserOrigin);
+  await login(operatorPage, operator.email);
+  await operatorPage.getByText('Connected · synced', { exact: true }).waitFor();
+  assert.equal(await operatorPage.getByRole('button', { name: 'Initialize master data' }).count(), 0);
+
+  await operatorPage.getByRole('button', { name: 'JO Pipeline' }).click();
+  const openOrder = operatorPage.getByRole('button', { name: /receive|new/i }).first();
+  await openOrder.click();
+  await operatorPage.getByRole('heading', { name: /Receive New Job Order/ }).waitFor();
+  await operatorPage.getByLabel('Product Master').selectOption('pm-engine-hd7857-engineassy');
+  await operatorPage.getByPlaceholder(/241000/).fill(orderId);
+  await operatorPage.getByPlaceholder('e.g. SAA12V140E-3-10842').fill('BROWSER-SERIAL-1');
+  await operatorPage.getByRole('button', { name: 'Register Job Order' }).click();
+  await operatorPage.getByRole('button', { name: orderId, exact: true }).waitFor();
+
+  await adminPage.getByRole('button', { name: 'JO Pipeline' }).click();
+  await adminPage.getByRole('button', { name: orderId, exact: true }).waitFor();
+  await operatorPage.getByRole('row').filter({ hasText: orderId }).getByText('In GLT', { exact: true }).click();
+  await operatorPage.getByRole('button', { name: 'Start GLT', exact: true }).click();
+  await operatorPage.getByText(/Process elapsed · \d{2}:\d{2}:\d{2}/).waitFor();
+  const { page: secondOperator } = await pageAt(browserOrigin);
+  await login(secondOperator, operator.email);
+  await secondOperator.getByText('Connected · synced', { exact: true }).waitFor();
+  await secondOperator.getByRole('button', { name: 'JO Pipeline' }).click();
+  await secondOperator.getByRole('row').filter({ hasText: orderId }).getByText('In GLT', { exact: true }).click();
+  await secondOperator.getByText(/Process elapsed · \d{2}:\d{2}:\d{2}/).waitFor();
+  assert.equal(await secondOperator.getByRole('button', { name: 'Start GLT', exact: true }).count(), 0);
+  await operatorPage.reload();
+  await operatorPage.getByText('Connected · synced', { exact: true }).waitFor();
+  await operatorPage.getByRole('button', { name: 'JO Pipeline' }).click();
+  await operatorPage.getByRole('row').filter({ hasText: orderId }).getByText('In GLT', { exact: true }).click();
+  await operatorPage.getByText(/Process elapsed · \d{2}:\d{2}:\d{2}/).waitFor();
+  console.log('PASS server-aligned GLT timer restored after reload and on a second signed-in device');
+  const digital = operatorPage.getByRole('dialog');
+  await digital.getByText(/template r1 · standard r2/).waitFor();
+  const fields = digital.getByRole('combobox');
+  for (let index = 0; index < await fields.count(); index++) await fields.nth(index).selectOption('GOOD');
+  await digital.getByText('Judgment · GOOD').waitFor();
+  await digital.getByRole('button', { name: 'Submit checksheet' }).click();
+  console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
+  await adminPage.getByRole('row').filter({ hasText: orderId }).getByText('In Performance', { exact: true }).waitFor();
+  await adminPage.getByRole('button', { name: 'Supervisor SLA' }).click();
+  const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
+  await stationSelect.selectOption('D1');
+  await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();
+  await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();
+  await operatorPage.getByRole('button', { name: 'JO Pipeline' }).click();
+  await operatorPage.getByRole('button', { name: orderId, exact: true }).click();
+  await operatorPage.getByText(/GLT #1 · GOOD/).waitFor();
+  await operatorPage.getByRole('button', { name: 'Close', exact: true }).click();
+  await operatorContext.setOffline(true);
+  await operatorPage.getByText('Offline', { exact: true }).waitFor();
+  await operatorContext.setOffline(false);
+  await operatorPage.getByText('Connected · synced', { exact: true }).waitFor();
+  console.log('PASS two browser contexts see JO receiving, GLT, supervisor assignment, saved GLT history and reconnect');
+
+  const revoked = await fetch(dataOrigin + `/v1/projects/${projectId}/databases/(default)/documents/staff/${operator.localId}?updateMask.fieldPaths=active`, {
+    method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { active: { booleanValue: false } } }),
+  });
+  assert.equal(revoked.status, 200, await revoked.text());
+  await operatorPage.getByRole('alert').filter({ hasText: /no active staff profile/ }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('PASS disabling staff access closes the active browser workspace');
+} finally {
+  await browser.close();
+  await Promise.all([normal.close(), instrumented.close()]);
+  rmSync(scratch, {recursive:true,force:true});
+}

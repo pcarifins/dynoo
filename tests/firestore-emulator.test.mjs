@@ -1,4 +1,4 @@
-import { runScenarios, stagingEnabled, stationPlan, verifyUatProfile } from '../src/services/uat.ts';
+import { runScenarios, stagingEnabled, stationPlan, verifyUatProfile } from './support/uat.ts';
 import assert from 'node:assert/strict';
 import { after, before, test as nodeTest } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase/app';

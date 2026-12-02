@@ -1,10 +1,15 @@
 import { documentId, query, where, type Query, type QueryConstraint } from 'firebase/firestore';
 
-// The successor of the ASCII prefix UAT- is UAT. Both bounds are applied by
-// Firestore before the page size, so test records never consume report slots.
-export function operationalSlices(source: Query, field: ReturnType<typeof documentId> | string, constraints: QueryConstraint[]) {
+export type OrderScope = 'operations' | 'manual';
+export function inScope(id: string, scope: OrderScope = 'operations') {
+  return scope === 'manual' ? id.startsWith('TEST-') : !id.startsWith('UAT-') && !id.startsWith('TEST-');
+}
+
+export function operationalSlices(source: Query, field: ReturnType<typeof documentId> | string, constraints: QueryConstraint[], scope: OrderScope = 'operations') {
+  if (scope === 'manual') return [query(source, where(field, '>=', 'TEST-'), where(field, '<', 'TEST.'), ...constraints)];
   return [
-    query(source, where(field, '<', 'UAT-'), ...constraints),
+    query(source, where(field, '<', 'TEST-'), ...constraints),
+    query(source, where(field, '>=', 'TEST.'), where(field, '<', 'UAT-'), ...constraints),
     query(source, where(field, '>=', 'UAT.'), ...constraints),
   ];
 }

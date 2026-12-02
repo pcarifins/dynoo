@@ -64,7 +64,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
     </nav>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {!!messages.length && <p role="status" className="text-sm">{messages.join(' · ')}</p>}
-    {staff && <p className="text-sm">Manage Auth accounts, staff roles and UAT provisioning in the Firebase Console with project IAM. </p>}
+    {staff && <p className="text-sm">Manage Auth accounts, staff roles and staging device grants in the Firebase Console with project IAM. </p>}
     {workstation && <p className="text-sm">Create a station or edit its status and description. The existing initializer restores missing bundled definitions.</p>}
     {staff && <div className="flex flex-wrap gap-3 text-sm">
       <a className="underline" href={`https://console.firebase.google.com/project/${getFirebase().auth.app.options.projectId}/authentication/users`} target="_blank" rel="noreferrer">Open Firebase Authentication users</a>

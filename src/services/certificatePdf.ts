@@ -139,7 +139,7 @@ export function buildCertificatePdf(evidence: CertificateEvidence, fonts: Fonts,
     pdf.setFont('Noto', 'bold').setFontSize(13).setTextColor('#FFFFFF');
     pdf.text(demo ? 'DYNODYN DEMONSTRATION' : 'KOMATSU REMANUFACTURING ASIA', left, 12);
     pdf.setFont('Noto', 'normal').setFontSize(8);
-    pdf.text(demo ? 'DEMO ONLY · SIMULATED DATA' : example ? 'DYNODYN · EXAMPLE ONLY' : 'DYNODYN · TESTING RECORD', left, 18);
+    pdf.text(demo ? 'DEMO ONLY · SIMULATED DATA' : evidence.joNumber.startsWith('TEST-') ? 'DYNODYN · STAGING ACCEPTANCE ONLY' : example ? 'DYNODYN · EXAMPLE ONLY' : 'DYNODYN · TESTING RECORD', left, 18);
     pdf.setDrawColor('#C7D2DF').line(left, 279, left + width, 279);
     pdf.setFont('Noto', 'normal').setFontSize(7.5).setTextColor(ink);
     pdf.text(demo ? 'SIMULATED TIMESTAMPS AND MEASUREMENTS · NOT VALID FOR QA' : 'System-generated document. No manual signature or separate QA sign-off.', left, 284);
