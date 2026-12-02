@@ -1,5 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { browserSessionPersistence, setPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { connectionDeadline } from '../services/connection';
 
 export function AccessPage({ children }: { children: ReactNode }) {
   return (
@@ -17,10 +18,18 @@ export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: 
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    if (!submitting) return;
+    const timer = window.setTimeout(() => setSlow(true), connectionDeadline);
+    return () => window.clearTimeout(timer);
+  }, [submitting]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
+    setSlow(false);
     setSubmitting(true);
     try {
       await setPersistence(auth, browserSessionPersistence);
@@ -55,6 +64,9 @@ export function StaffSignIn({ auth, sessionError }: { auth: Auth; sessionError: 
           <input className="mt-1 block w-full rounded-lg border border-slate-300 p-2" type="password"
             autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
         </label>
+        {submitting && slow && <p role="alert" className="text-sm text-amber-900">Firebase Authentication is taking longer than expected. Check the network.
+          <button type="button" className="ml-2 underline" onClick={() => window.location.reload()}>Reload sign-in</button>
+        </p>}
         {(error || sessionError) && <p role="alert" className="text-sm text-red-700">{error || sessionError}</p>}
         <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'}

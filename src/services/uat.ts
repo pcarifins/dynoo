@@ -7,6 +7,7 @@ import {
   limit, query, terminate, Timestamp, updateDoc, where, type Firestore, type DocumentData,
 } from 'firebase/firestore';
 import { getFirebase } from './firebase';
+import { firestoreTransport } from './deployment';
 import { createWorkflow, readStaffProfile } from './workflow';
 import { durationBetween } from './leadTime';
 import type { ChecksheetTemplate, TestMeasurementRecord, Workstation } from '../types';
@@ -262,7 +263,7 @@ async function withVerifiedAccounts(
         const tracked: typeof apps[number] = { app };
         apps.push(tracked);
         const testAuth = initializeAuth(app, { persistence: inMemoryPersistence });
-        const testDb = initializeFirestore(app, {});
+        const testDb = initializeFirestore(app, firestoreTransport(import.meta.env.VITE_FIRESTORE_FORCE_LONG_POLLING));
         tracked.db = testDb;
         const { user } = await signInWithEmailAndPassword(testAuth, credential.email.trim(), credential.password)
           .catch((error) => { throw new Error(signInFailure(error)); });
