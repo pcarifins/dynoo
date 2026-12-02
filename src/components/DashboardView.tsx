@@ -193,6 +193,8 @@ function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, wor
           <dd>{periodReady ? rate(data.firstGltPass.numerator, data.firstGltPass.denominator) : '—'}</dd></div>
         <div><dt className="font-semibold">First-pass Performance GOOD</dt>
           <dd>{periodReady ? rate(data.firstPass.numerator, data.firstPass.denominator) : '—'}</dd></div>
+        <div><dt className="font-semibold">NG rate · distinct orders tested</dt>
+          <dd>{periodReady ? rate(data.ngOrders, data.retestRate.denominator) : '—'}</dd></div>
         <div><dt className="font-semibold">Retest rate · distinct orders</dt>
           <dd>{periodReady ? rate(data.retestRate.numerator, data.retestRate.denominator) : '—'}</dd></div>
       </dl>

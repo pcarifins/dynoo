@@ -70,9 +70,22 @@ try {
   await write('staff/'+uid,{manualOnly:{booleanValue:true},active:{booleanValue:true},displayName:{stringValue:'Test device'},
     role:{stringValue:'supervisor'},stationCodes:{arrayValue:{}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
   await page.getByText('Connected · synced',{exact:true}).waitFor();
-  await page.getByText('Staging acceptance · TEST- orders',{exact:true}).waitFor();
+  await page.getByText('Staging · parallel workshop trial',{exact:true}).waitFor();
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:'TEST-PHASE7',exact:true}).waitFor();
+  await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
+  await write('staff/'+uid,{manualOnly:{booleanValue:true},active:{booleanValue:true},displayName:{stringValue:'GLT device'},
+    role:{stringValue:'operator'},stationCodes:{arrayValue:{values:[{stringValue:'GLT-E'}]}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
+  await page.getByText('GLT device · operator',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'JO Pipeline'}).click();
+  await page.getByRole('button',{name:/receive|new/i}).first().click();
+  await page.getByPlaceholder(/241000/).fill('WORKSHOP-UI');
+  await page.getByRole('button',{name:'Register Job Order'}).click();
+  await page.getByRole('row').filter({hasText:'WORKSHOP-UI'}).getByText('In GLT',{exact:true}).click();
+  await page.getByRole('button',{name:'Start GLT',exact:true}).click();
+  await page.getByRole('button',{name:'Finish GOOD',exact:true}).click();
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  console.log('PASS authorized device receives ordinary JO and completes manual GLT without measurements or a serial number');
   outage=true;
   await page.reload();
   await page.getByRole('alert').filter({hasText:'Firestore did not respond'}).waitFor({timeout:50000});

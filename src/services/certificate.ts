@@ -63,6 +63,7 @@ function verifyMeasurements(sheet: Sheet, saved?: Record<string, TestMeasurement
 
 export function verifyCertificate(orderId: string, order: DocumentData, final: SavedAttempt | undefined,
   sheet: ApprovedSheet | undefined, history: SavedAttempt[]): CertificateEvidence {
+  requireEvidence(order.inspectionMode !== 'manual', 'Manual judgment has no digital measurement evidence.');
   requireEvidence(order.status === 'Done' && order.performanceStatus === 'GOOD' && order.gltStatus === 'GOOD' &&
     !order.activeTest && !order.retest && !order.openMriId, 'The order does not have a completed Performance GOOD workflow.');
   requireEvidence(order.id === orderId && order.joNumber === orderId && recorded(order.componentName) &&
@@ -140,6 +141,7 @@ export async function loadCertificateEvidence(db: Firestore, uid: string, orderI
   const orderSnap = await getDocFromServer(doc(db, 'jobOrders', orderId));
   const order = orderSnap.data();
   requireEvidence(!orderSnap.metadata.hasPendingWrites && order, 'No confirmed job order was found.');
+  requireEvidence(order.inspectionMode !== 'manual', 'Manual judgment has no digital measurement evidence.');
   requireEvidence(order.status === 'Done' && order.performanceStatus === 'GOOD' && !order.activeTest,
     'The order does not have a completed Performance GOOD workflow.');
   requireEvidence(canonicalId(order.lastAttemptId), 'The completed order has no linked final attempt.');

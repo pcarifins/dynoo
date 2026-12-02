@@ -18,7 +18,7 @@ export const emptyKpiFeed: KpiFeed = { loading: true, cached: false, pending: fa
 export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: KpiFeed) => void, scope: OrderScope = 'operations') {
   const jobs = collection(db, 'jobOrders');
   const attempts = collection(db, 'testingAttempts');
-  const parts = scope === 'manual' ? [0] : [0, 1, 2];
+  const parts = [0, 1];
   const keys = ['received', 'completed', 'attempts'] as const;
   const snapshots = new Map<string, { docs: QueryDocumentSnapshot[]; cached: boolean; pending: boolean; freshness?: number }>();
   let error: string | undefined;
@@ -43,7 +43,7 @@ export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: Kpi
     const source = key === 'attempts' ? attempts : jobs;
     return operationalSlices(source, key === 'attempts' ? 'joId' : scope === 'manual' ? 'joNumber' : documentId(), [
       where(field, '>=', Timestamp.fromMillis(range.fromMs)), where(field, '<', Timestamp.fromMillis(range.toMs)),
-      orderBy(field, 'desc'), ...(key === 'attempts' ? [orderBy('joId', 'desc')] : scope === 'manual' ? [orderBy('joNumber', 'desc')] : []),
+      orderBy(field, 'desc'), ...(key === 'attempts' ? [orderBy('joId', 'desc')] : scope === 'manual' ? [orderBy('joNumber','desc')] : []),
       orderBy(documentId(), 'desc'), limit(kpiPageSize),
     ], scope).map((request, i) => onSnapshot(request, { includeMetadataChanges: true }, (snapshot) => {
       const slot = key + i;

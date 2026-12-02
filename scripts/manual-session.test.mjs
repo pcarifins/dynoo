@@ -52,7 +52,7 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await write('systemConfig/manualAccess',{enabled:{booleanValue:true}});
   await list();
   await denied(getDocsFromServer(collection(operator.db,'jobOrders')));
-  await denied(getDocFromServer(doc(operator.db,'jobOrders','ORDINARY-1')));
+  await denied(getDocFromServer(doc(operator.db,'jobOrders','UAT-PRIVATE')));
   const drafts = JSON.parse(readFileSync(new URL('../docs/phase-7/test-only-drafts.json',import.meta.url)));
   for(const [table,records] of Object.entries(drafts))
     for(const [id,record] of Object.entries(records)) await saveDraft(admin.db,table,id,record,0);
@@ -70,6 +70,42 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await finish('Performance','D1','NG');
   await supervisor.flow.authorizeRetest({joId,workflowVersion:version++,correctiveAction:'Acceptance retest'});
   await finish('Performance','D1','GOOD');
+  await denied(setDoc(doc(operator.db,'systemConfig','coreTrial'),{enabled:true}));
+  await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
+  await grant(operator,'operator',['GLT-E','GLT-PT','D1','TB1']);
+  for (const [group,joId,glt,station] of [['Engine','ACTUAL-123','GLT-E','D1'],['Power Train','DUMMY-456','GLT-PT','TB1']]) {
+    const order={group,joNumber:joId,model:'Trial',componentName:group,serialNumber:'',priority:'Normal'};
+    await operator.flow.createJobOrder(order);
+    await assert.rejects(operator.flow.createJobOrder(order),/already exists/);
+    let version=0;
+    async function run(testType,stationCode,result) {
+      const input={joId,testType,stationCode};
+      await operator.flow.startTest({...input,workflowVersion:version++});
+      await operator.flow.submitManual({...input,workflowVersion:version++,result,notes:'Observed trial result'});
+    }
+    if(group==='Power Train'){
+      await run('GLT',glt,'NG');
+      await supervisor.flow.authorizeRetest({joId,workflowVersion:version++,correctiveAction:'Corrected GLT finding'});
+    }
+    await run('GLT',glt,'GOOD');
+    const allocation={joId,workflowVersion:version++,stationCode:station,queueOrder:1};
+    const allocations=await Promise.allSettled([supervisor.flow.allocateWorkstation(allocation),
+      supervisor.flow.allocateWorkstation({...allocation,queueOrder:2})]);
+    assert.equal(allocations.filter(r=>r.status==='fulfilled').length,1);
+    if(group==='Power Train'){
+      await run('Performance',station,'NG');
+      await supervisor.flow.authorizeRetest({joId,workflowVersion:version++,correctiveAction:'Corrected trial finding'});
+      await write('systemConfig/coreTrial',{enabled:{booleanValue:false}});
+    }
+    await run('Performance',station,'GOOD');
+    const saved=(await getDocFromServer(doc(operator.db,'jobOrders',joId))).data();
+    assert.equal(saved.status,'Done');
+    assert.equal(saved.inspectionMode,'manual');
+    const last=(await getDocFromServer(doc(operator.db,'testingAttempts',saved.lastAttemptId))).data();
+    assert.deepEqual(last.measurements,{});
+    assert.equal(last.inspectionMode,'manual');
+    await assert.rejects(loadCertificateEvidence(operator.db,operator.uid,joId),/Manual judgment/);
+  }
   const evidence=await loadCertificateEvidence(operator.db,operator.uid,joId);
   assert.equal(evidence.mode,'GOOD after retest');
   const range=witaRange(witaDay(Date.now()),witaDay(Date.now()));
@@ -82,7 +118,11 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
       },scope);
     });
     const kpi=calculateKpis({...feed,related:[],active:[],stations:[],range,scope,grain:'day',dimension:'group',filters:{group:'',model:'',product:''}});
-    assert.equal(kpi.completed,scope==='manual'?1:0); assert.equal(kpi.received,kpi.completed);
+    assert.equal(kpi.completed,3); assert.equal(kpi.received,kpi.completed);
+    assert.equal(kpi.ngOrders,2);
+    assert.deepEqual(kpi.firstPass,{numerator:1,denominator:3});
+    assert.deepEqual(kpi.retestRate,{numerator:2,denominator:3});
+    assert.equal(kpi.durations.total.known,3);
   }
   await new Promise((resolve,reject)=>{
     const ready=new Set();

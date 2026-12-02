@@ -1,7 +1,7 @@
 import { inScope, type OrderScope, operationalSlices } from './operationalQueries';
 import {
   collection, doc, documentId, getDocFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
-  type DocumentData, type Firestore, type Query, type QueryDocumentSnapshot,
+  type QueryConstraint, type QuerySnapshot, type DocumentData, type Firestore, type Query, type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import type { ChecksheetTemplate, JobOrder, TestingAttempt, Workstation } from '../types';
 import { getFirebase } from './firebase';
@@ -82,28 +82,25 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
   }
 
   const job = (row: QueryDocumentSnapshot) => ({ ...readJob(row.id, row.data()), pendingTiming: row.metadata.hasPendingWrites });
-  const completedParts = operationalSlices(jobs, scope === 'manual' ? 'joNumber' : documentId(), [
-    where('status', '==', 'Done'), orderBy('completedAt', 'desc'), ...(scope === 'manual' ? [orderBy('joNumber', 'desc')] : []), orderBy(documentId(), 'desc'), limit(recentHistoryLimit),
-  ], scope);
-  const completed = new Map<number, Extract<FeedEvent, { feed: 'completedOrders' }>>();
-  let completedError = false;
-  const subscribeCompleted = completedParts.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
-    completed.set(index, { feed: 'completedOrders', rows: snapshot.docs.map(job),
-      fromCache: snapshot.metadata.fromCache, pending: snapshot.metadata.hasPendingWrites });
-    if (completedError || completed.size !== completedParts.length) return;
-    const values = [...completed.values()];
-    const rows = values.flatMap((value) => value.rows)
-      .sort((a, b) => (Date.parse(b.completedAt ?? '') || 0) - (Date.parse(a.completedAt ?? '') || 0))
-      .slice(0, recentHistoryLimit);
-    onEvent({ feed: 'completedOrders', rows, fromCache: values.some((value) => value.fromCache),
-      pending: values.some((value) => value.pending) });
-  }, (error) => {
-    completedError = true;
-    onEvent({ feed: 'completedOrders', error: error.message });
-  }));
+  function subscribeJobs(feed: 'activeOrders' | 'completedOrders', constraints: QueryConstraint[]) {
+    const field = scope === 'manual' ? 'joNumber' : documentId();
+    const requests = operationalSlices(jobs, field, constraints, scope);
+    const parts = new Map<number, QuerySnapshot>();
+    let failed = false;
+    return requests.map((source, i) => onSnapshot(source, {includeMetadataChanges:true}, snapshot => {
+      parts.set(i,snapshot);
+      if (failed || parts.size !== requests.length) return;
+      const values = [...parts.values()];
+      let rows = values.flatMap(part => part.docs.map(job));
+      if (feed === 'completedOrders') rows = rows.sort((a,b) =>
+        Date.parse(b.completedAt ?? '') - Date.parse(a.completedAt ?? '')).slice(0,recentHistoryLimit);
+      onEvent({feed,rows,fromCache:values.some(part=>part.metadata.fromCache),pending:values.some(part=>part.metadata.hasPendingWrites)} as FeedEvent);
+    }, error => { failed=true; onEvent({feed,error:error.message}); }));
+  }
   const subscriptions = [
-    ...subscribeCompleted,
-    listen('activeOrders', query(jobs, where('status', 'in', ['In GLT', 'In Performance', 'MRI Review', 'Retest Review']), ...(scope === 'manual' ? [where('joNumber', '>=', 'TEST-'), where('joNumber', '<', 'TEST.')] : [])), job),
+    ...subscribeJobs('completedOrders', [where('status','==','Done'), orderBy('completedAt','desc'),
+      ...(scope === 'manual' ? [orderBy('joNumber','desc')] : []),orderBy(documentId(),'desc'),limit(recentHistoryLimit)]),
+    ...subscribeJobs('activeOrders', [where('status','in',['In GLT','In Performance','MRI Review','Retest Review'])]),
     listen('workstations', collection(db, 'workstations'), entity<Workstation>),
     listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>),
   ];
@@ -169,4 +166,5 @@ export const startTest = trackWrite((service, input: Parameters<Workflow['startT
 export const authorizeRetest = trackWrite((service, input: Parameters<Workflow['authorizeRetest']>[0]) => service.authorizeRetest(input));
 export const initializeMasterData = trackWrite((service) => service.initializeMasterData());
 
+export const submitManual = trackWrite((service, input: Parameters<Workflow['submitManual']>[0]) => service.submitManual(input));
 export const submitDigital = trackWrite((service, input: Parameters<Workflow['submitDigital']>[0]) => service.submitDigital(input));

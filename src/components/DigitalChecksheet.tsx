@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getFirebase } from '../services/firebase';
-import { submitDigital } from '../services/db';
+import { submitManual, submitDigital } from '../services/db';
 import { evaluateSheet, loadSheet, type Process, type Sheet } from '../services/checksheets';
 import { canFinishRun, ProcessControls } from './ProcessTiming';
 import type { JobOrder } from '../types';
@@ -38,6 +38,16 @@ export function DigitalChecksheet({ selected, current, station, uid, process, cl
       <ProcessControls selected={selected} current={current} station={station} uid={uid} type={process} />
       {revisionId && !sheet && !error && <p role="status">Loading the approved revision…</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+       {selected.inspectionMode === 'manual' && <fieldset disabled={!canFinish || busy} className="space-y-3">
+        <legend>Manual operator judgment</legend>
+        <label>Observation (required for NG)<textarea className="block w-full border rounded p-2" value={notes} onChange={e=>setNotes(e.target.value)} /></label>
+        {(['GOOD','NG'] as const).map(result=><button key={result} className="border rounded px-4 py-2" disabled={result==='NG' && !notes.trim()} onClick={async()=>{
+          if (!current) return;
+          setBusy(true);
+          try { await submitManual({joId:selected.id,workflowVersion:current.workflowVersion ?? 0,stationCode:station,testType:process,result,notes}); close(); }
+          catch(cause){setError(String(cause));} finally {setBusy(false);}
+        }}>Finish {result}</button>)}
+      </fieldset>}
       {sheet && <form className="space-y-3" onSubmit={async (event) => {
         event.preventDefault();
         if (!canFinish || busy || !current) return;

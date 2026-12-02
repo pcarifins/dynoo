@@ -736,3 +736,15 @@ test('certificate reads completed approved first-pass and retest attempts with s
   await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, 'UAT-EXAMPLE'), /excluded/);
   await denied(getDocFromServer(doc(visitor.db, 'testingAttempts', first.final.id)));
 }, 30000);
+
+test('enabling the Core Trial switch outside the staging project cannot authorize a manual JO', async () => {
+  const url = `http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/systemConfig/coreTrial`;
+  const headers = {Authorization: 'Bearer owner', 'Content-Type': 'application/json'};
+  const result = await fetch(url, {method: 'PATCH', headers, body: JSON.stringify({fields: {enabled: {booleanValue:true}}})});
+  assert.ok(result.ok);
+  try {
+    await denied(operator.workflow.createJobOrder({...registration(idFor('FOREIGN-TRIAL')), expectedManual:true}));
+  } finally {
+    assert.ok((await fetch(url,{method:'DELETE',headers})).ok);
+  }
+});

@@ -35,6 +35,7 @@ export interface ActiveTest {
 }
 
 export interface JobOrder {
+  inspectionMode?: 'manual';
   productId?: string;
   receivedAt?: Timestamp;
   gltGoodAt?: Timestamp;
@@ -112,6 +113,7 @@ export interface TestMeasurementRecord {
 }
 
 export interface TestingAttempt {
+  inspectionMode?: 'manual';
   sheetRevisionId?: string;
   startedAt?: Timestamp;
   finishedAt?: Timestamp;

@@ -53,7 +53,7 @@ service cloud.firestore {
     }
 
     function canWriteOrder(id) {
-      return stagingDevice() ? manualOrder(id) : testOrder(id) ? testStaff() && uatEnabled() : !testStaff();
+      return stagingDevice() ? !testOrder(id) : testOrder(id) ? testStaff() && uatEnabled() : !testStaff();
     }
 
     function text(value, min, max) {
@@ -101,6 +101,12 @@ service cloud.firestore {
         request.resource.data.workflowVersion == resource.data.get('workflowVersion', 0) + 1;
     }
 
+    function coreTrial() {
+      let path = /databases/$(database)/documents/systemConfig/coreTrial;
+      return request.auth.token.aud == 'dynodyn-staging' && database == '(default)' && exists(path) && get(path).data.enabled == true;
+    }
+    match /systemConfig/coreTrial { allow get: if activeStaff(); }
+
     function digitalRequired() {
       let path = /databases/$(database)/documents/systemConfig/checksheets;
       return exists(path) && get(path).data.enabled == true;
@@ -132,16 +138,18 @@ service cloud.firestore {
     }
 
     function orderCreation(id, data) {
-      return roleIn(['operator', 'supervisor', 'admin']) && (!stagingDevice() || data.get('productId', null) != null) && validProduct(data) &&
+      return roleIn(['operator', 'supervisor', 'admin']) && (data.get('inspectionMode', '') == 'manual'
+        ? coreTrial() && !testOrder(id) && data.get('productId', null) == null
+        : !('inspectionMode' in data) && (data.get('productId', null) != null || !coreTrial() || testOrder(id)) && (!stagingDevice() || data.get('productId', null) != null) && validProduct(data)) &&
         data.keys().hasOnly([
           'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
           'notes', 'status', 'gltStatus', 'performanceStatus', 'assignedStation', 'assignedStationCode',
           'queueOrder', 'priority', 'createdBy', 'workflowVersion', 'gltAttempts', 'performanceAttempts',
-          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId'
+          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId', 'inspectionMode'
         ]) &&
         id.matches('^[A-Z0-9][A-Z0-9_-]{0,63}$') && data.id == id && data.joNumber == id &&
         data.group in ['Engine', 'Power Train'] &&
-        text(data.componentName, 1, 120) && text(data.model, 1, 120) && text(data.serialNumber, 1, 120) &&
+        text(data.componentName, 1, 120) && text(data.model, 1, 120) && text(data.serialNumber, data.get('inspectionMode','') == 'manual' ? 0 : 1, 120) &&
         text(data.customer, 0, 160) && text(data.assembler, 0, 160) && text(data.notes, 0, 4000) &&
         data.status == 'In GLT' && data.gltStatus == 'Pending' && data.performanceStatus == 'Waiting' &&
         data.assignedStation == null && data.assignedStationCode == null && data.queueOrder == 99 &&
@@ -360,7 +368,7 @@ service cloud.firestore {
       return allowedRole(profile, ['operator']) &&
         data.keys().hasOnly(['id', 'joId', 'joNumber', 'testType', 'attemptNumber', 'stationCode', 'stationName',
           'operatorUid', 'operator', 'measurements', 'overallResult', 'failedParameters', 'notes', 'createdAt',
-          'templateId', 'templateVersion', 'startedAt', 'finishedAt', 'retest', 'sheetRevisionId']) &&
+          'templateId', 'templateVersion', 'startedAt', 'finishedAt', 'retest', 'sheetRevisionId','inspectionMode']) &&
         data.id == id && data.joNumber == before.joNumber &&
         data.operatorUid == request.auth.uid && data.operator == profile.displayName &&
         data.stationCode in profile.stationCodes && data.createdAt == request.time &&
@@ -368,18 +376,22 @@ service cloud.firestore {
         before.activeTest.operatorUid == request.auth.uid && before.activeTest.stationCode == data.stationCode &&
         before.activeTest.testType == data.testType && data.retest == before.get('retest', null) &&
         data.attemptNumber is int && data.attemptNumber > 0 &&
-        data.measurements is map && data.measurements.size() > 0 && data.measurements.size() <= 150 &&
+        after.lastAttemptId == id && before.get('lastAttemptId', null) != id && after.updatedAt == request.time &&
+        (before.get('inspectionMode','') == 'manual' ?
+          data.inspectionMode == 'manual' && data.measurements == {} && data.templateId == null && data.templateVersion == null &&
+          !('sheetRevisionId' in data) && text(data.notes,0,4000) && station(data.stationCode).name == data.stationName &&
+          ((data.overallResult == 'GOOD' && data.failedParameters == []) ||
+           (data.overallResult == 'NG' && data.failedParameters == ['Operator review'] && text(data.notes,1,4000))) :
+          !('inspectionMode' in data) && data.measurements is map && data.measurements.size() > 0 && data.measurements.size() <= 150 &&
         data.failedParameters is list && data.failedParameters.size() <= 150 && text(data.notes, 0, 4000) &&
         ((data.overallResult == 'GOOD' && data.failedParameters.size() == 0) ||
          (data.overallResult == 'NG' && data.failedParameters.size() > 0 &&
            (data.measurements.keys().hasAll(data.failedParameters) ||
              (data.testType == 'Performance' && data.failedParameters == ['Operator review'] && text(data.notes, 1, 4000))))) &&
-        after.lastAttemptId == id && before.get('lastAttemptId', null) != id &&
-        after.updatedAt == request.time &&
         (before.get('productId', null) != null
           ? digitalAttempt(data, before)
           : data.get('sheetRevisionId', null) == null && ((data.testType == 'GLT' && gltAttempt(data, before)) ||
-            (data.testType == 'Performance' && performanceAttempt(data, before))));
+            (data.testType == 'Performance' && performanceAttempt(data, before)))));
     }
 
     match /systemConfig/checksheets {
@@ -454,15 +466,15 @@ service cloud.firestore {
     }
 
     match /jobOrders/{id} {
-      allow get: if activeStaff() && (stagingDevice() ? manualOrder(id) : (!testStaff() || (testOrder(id) && uatEnabled())));
-      allow list: if activeStaff() && !testStaff() && (!stagingDevice() || manualOrder(resource.data.joNumber));
+      allow get: if activeStaff() && (stagingDevice() ? !testOrder(id) : (!testStaff() || (testOrder(id) && uatEnabled())));
+      allow list: if activeStaff() && !testStaff() && (!stagingDevice() || resource.data.joNumber < 'UAT-' || resource.data.joNumber >= 'UAT.');
       allow create: if orderCreation(id, request.resource.data) && canWriteOrder(id);
       allow update: if workflowUser() && resource.data.status != 'Done' && canWriteOrder(id) && workflowAdvance() && updateOrder(id, staff());
     }
 
     match /testingAttempts/{id} {
-      allow get: if activeStaff() && (stagingDevice() ? manualOrder(resource.data.joId) : (!testStaff() || (testOrder(resource.data.joId) && uatEnabled())));
-      allow list: if activeStaff() && !testStaff() && (!stagingDevice() || manualOrder(resource.data.joId)) && request.query.limit <= 50;
+      allow get: if activeStaff() && (stagingDevice() ? !testOrder(resource.data.joId) : (!testStaff() || (testOrder(resource.data.joId) && uatEnabled())));
+      allow list: if activeStaff() && !testStaff() && (!stagingDevice() || (resource.data.joId < 'UAT-' || resource.data.joId >= 'UAT.')) && request.query.limit <= 50;
       allow create: if workflowUser() && canWriteOrder(request.resource.data.joId) && createAttempt(id, request.resource.data, staff());
     }
 

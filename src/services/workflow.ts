@@ -14,6 +14,7 @@ export function readStaffProfile(data?: DocumentData): StaffProfile | null {
 }
 
 interface NewOrder {
+  expectedManual?: boolean;
   productId?: string;
   joNumber: string;
   group: ComponentGroup;
@@ -73,14 +74,20 @@ export function createWorkflow(db: Firestore, uid: string) {
   async function createJobOrder(input: NewOrder) {
     const id = input.joNumber.trim().toUpperCase();
     if (!/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(id)) throw new Error('Use 1–64 letters, digits, hyphens or underscores for the JO number.');
-    if (!input.componentName.trim() || !input.model.trim() || !input.serialNumber.trim()) {
-      throw new Error('Component, model and actual serial number are required.');
+    if (!input.componentName.trim() || !input.model.trim()) {
+      throw new Error('Component and model are required.');
     }
 
     await runTransaction(db, async (tx) => {
       await authorized(tx, canReceive);
       const ref = orderRef(id);
       if ((await tx.get(ref)).exists()) throw new Error(`Job order "${id}" already exists.`);
+      const manual = !input.productId && !id.startsWith('UAT-') &&
+        (await tx.get(doc(db,'systemConfig','coreTrial'))).data()?.enabled === true;
+      if (input.expectedManual !== undefined && manual !== input.expectedManual) {
+        throw new Error('The trial configuration changed. Reopen JO receiving.');
+      }
+      if (!manual && !input.serialNumber.trim()) throw new Error('Serial number required.');
       if (input.productId) {
         const product = (await tx.get(doc(db, 'catalogProducts', input.productId))).data();
         if (!product?.active || product.group !== input.group || product.component !== input.componentName.trim() ||
@@ -93,6 +100,7 @@ export function createWorkflow(db: Firestore, uid: string) {
         }
       }
       tx.set(ref, {
+        ...(manual ? {inspectionMode:'manual'} : {}),
         ...(input.productId ? { productId: input.productId } : {}),
         id, joNumber: id, group: input.group,
         componentName: input.componentName.trim(), model: input.model.trim(),
@@ -204,6 +212,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       tx.set(attempt, {
         id: attempt.id, joId: input.joId, joNumber: order.joNumber, testType, attemptNumber,
         stationCode: station.code, stationName: station.name, operatorUid: uid, operator: staff.displayName,
+        ...(order.inspectionMode === 'manual' ? {inspectionMode:'manual'} : {}),
         measurements, overallResult, failedParameters: failures, notes, createdAt: serverTimestamp(),
         startedAt: active.startedAt, finishedAt: serverTimestamp(), retest: order.retest ?? null,
         ...(digital ? { sheetRevisionId: digital.revisionId } : {}),
@@ -319,5 +328,8 @@ export function createWorkflow(db: Firestore, uid: string) {
     return templateCount + workstationCount;
   }
 
-  return { submitDigital, createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
+  function submitManual(input: GateSubmission & {testType:'GLT'|'Performance'; result:'GOOD'|'NG'}) {
+    return submitTest(input,input.testType,{},input.result,[]);
+  }
+  return { submitManual, submitDigital, createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
 }

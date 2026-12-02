@@ -203,12 +203,12 @@ function Workspace({ manual, uid, profile, onSignOut, sessionError, onReconnect 
   onReconnect: () => void;
   sessionError: string;
 }) {
-  const [scope, setScope] = useState<OrderScope>(manual ? 'manual' : 'operations');
-  return <ScopedWorkspace key={scope} {...{scope, setScope, manual, uid, profile, onSignOut, sessionError, onReconnect}} />;
+  const scope: OrderScope = manual ? 'manual' : 'operations';
+  return <ScopedWorkspace key={scope} {...{scope, manual, uid, profile, onSignOut, sessionError, onReconnect}} />;
 }
 
-function ScopedWorkspace({scope, setScope, manual, uid, profile, onSignOut, sessionError, onReconnect}:
-  Parameters<typeof Workspace>[0] & {scope: OrderScope; setScope: (scope: OrderScope) => void}) {
+function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, onReconnect}:
+  Parameters<typeof Workspace>[0] & {scope: OrderScope}) {
   const [feeds, setFeeds] = useState<Partial<Record<Feed, FeedEvent>>>({});
   const [retry, setRetry] = useState(0);
   const [feedTimedOut, setFeedTimedOut] = useState(false);
@@ -343,8 +343,7 @@ function ScopedWorkspace({scope, setScope, manual, uid, profile, onSignOut, sess
             {connection}{pending && ' · Writes pending'}
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {manual ? <span>Staging acceptance · TEST- orders</span> : manualStaging() && <label>Workspace scope <select value={scope} onChange={(event) => setScope(event.target.value as OrderScope)}>
-              <option value="operations">Operational orders</option><option value="manual">Staging acceptance · TEST- orders</option></select></label>}
+            <span>Staging · parallel workshop trial</span>
             <span>{profile.displayName} · {profile.role === 'qaMaster' ? 'QA Master' : profile.role}</span>
             {canManageTemplates && <button type="button" disabled={pending || !synced || !online} onClick={initialize}
               className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-50">
@@ -371,10 +370,10 @@ function ScopedWorkspace({scope, setScope, manual, uid, profile, onSignOut, sess
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
         {view === 'glt' && <GltGateView uid={uid} jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
-          onOpenNewJo={openReceiving} selectedJoForGlt={gltOrder?.productId ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
+          onOpenNewJo={openReceiving} selectedJoForGlt={(gltOrder?.productId || gltOrder?.inspectionMode === 'manual') ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
         {view === 'performance' && <PerformanceAreaView uid={uid} key={currentStation.code} jobOrders={jobOrders}
           workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
-          canSubmit={canOperate} selectedJoForPerf={perfOrder?.productId ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
+          canSubmit={canOperate} selectedJoForPerf={(perfOrder?.productId || perfOrder?.inspectionMode === 'manual') ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
         {view === 'supervisor' && canDispatch && <SupervisorDispatchView jobOrders={jobOrders} workstations={workstations} />}
         {view === 'retest' && canDispatch && <RetestReview jobs={jobOrders.filter((job) => ['Retest Review', 'MRI Review'].includes(job.status))} />}
         {view === 'qamaster' && canManageTemplates && <AdminCenter role={profile.role} uid={uid} stations={workstations} />}
@@ -384,12 +383,12 @@ function ScopedWorkspace({scope, setScope, manual, uid, profile, onSignOut, sess
       </footer>
       <StationHubModal isOpen={stationHub} onClose={() => setStationHub(false)} stations={availableStations}
         currentStation={currentStation} onSelectStation={selectStation} />
-      {view === 'glt' && gltOrder?.productId && <DigitalChecksheet key={gltOrder.id} selected={gltOrder}
+      {view === 'glt' && (gltOrder?.productId || gltOrder?.inspectionMode === 'manual') && <DigitalChecksheet key={gltOrder.id} selected={gltOrder}
         current={jobsById.get(gltOrder.id)} station={currentStation.code} uid={uid} process="GLT" close={() => setGltOrder(null)} />}
-      {view === 'performance' && perfOrder?.productId && <DigitalChecksheet key={perfOrder.id} selected={perfOrder}
+      {view === 'performance' && (perfOrder?.productId || perfOrder?.inspectionMode === 'manual') && <DigitalChecksheet key={perfOrder.id} selected={perfOrder}
         current={jobsById.get(perfOrder.id)} station={perfOrder.assignedStationCode ?? currentStation.code}
         uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
-      <NewJoModal manual={scope === 'manual'} isOpen={newJo} onClose={() => setNewJo(false)} />
+      <NewJoModal isOpen={newJo} onClose={() => setNewJo(false)} />
       {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>
   );

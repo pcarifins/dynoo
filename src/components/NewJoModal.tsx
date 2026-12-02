@@ -7,16 +7,16 @@ import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
 
 interface NewJoModalProps {
-  manual?: boolean;
+
   isOpen: boolean;
   onClose: () => void;
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
-  manual, isOpen,
+  isOpen,
   onClose,
 }) => {
-  const [joNumber, setJoNumber] = useState(manual ? 'TEST-' : '');
+  const [joNumber, setJoNumber] = useState('');
   const [group, setGroup] = useState<'Engine' | 'Power Train'>('Engine');
   const [componentName, setComponentName] = useState('Engine Assy');
   const [model, setModel] = useState('HD785-7');
@@ -28,6 +28,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [assemblers, setAssemblers] = useState<{ id: string; name: string }[]>([]);
   const [catalogRequired, setCatalogRequired] = useState(false);
+  const [core, setCore] = useState(false);
   const [ready, setReady] = useState(false);
   const [productId, setProductId] = useState('');
   const [assembler, setAssembler] = useState('');
@@ -38,11 +39,12 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     setReady(false); setErrorMsg('');
     const { db } = getFirebase();
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
-      getDocFromServer(doc(db, 'systemConfig', 'checksheets'))]).then(([products, staff, config]) => {
+      getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
       if (!alive) return;
-      setCatalog(products.filter((entry) => entry.active && (manual || !entry.id.startsWith('test-'))) as Product[]);
+      setCatalog(products.filter((entry) => entry.active) as Product[]);
       setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
-      setCatalogRequired(!!manual || config.data()?.enabled === true);
+      setCore(trial.data()?.enabled === true);
+      setCatalogRequired(trial.data()?.enabled !== true && config.data()?.enabled === true);
       setReady(true);
     }, (cause) => { if (alive) setErrorMsg(cause.message); });
     return () => { alive = false; };
@@ -91,8 +93,8 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
-    if (Boolean(manual) !== joNumber.trim().toUpperCase().startsWith('TEST-')) {
-      setErrorMsg('Use TEST- identifiers only in the staging acceptance workspace.');
+    if (joNumber.trim().toUpperCase().startsWith('UAT-')) {
+      setErrorMsg('UAT- identifiers are reserved for automation.');
       return;
     }
     if (!joNumber.trim()) {
@@ -108,7 +110,8 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     try {
       await createJobOrder({
         joNumber: joNumber.trim(),
-        ...(product ? { productId: product.id } : {}),
+        expectedManual: core,
+        ...(product && !core ? { productId: product.id } : {}),
         group: product?.group ?? group,
         componentName: product?.component ?? componentName,
         model: product?.unitModel ?? model,
@@ -117,7 +120,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
         priority,
       });
 
-      setJoNumber(manual ? 'TEST-' : '');
+      setJoNumber('');
       setSerialNumber('');
       onClose();
     } catch (err: any) {
@@ -263,7 +266,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               </label>
               <input
                 type="text"
-                required
+                required={!core}
                 maxLength={120}
                 value={serialNumber}
                 onChange={(e) => setSerialNumber(e.target.value)}
