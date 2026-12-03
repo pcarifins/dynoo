@@ -66,7 +66,7 @@ export function DashboardView(props: {
             onClick={action as () => void}>{label as string}</button>)}
       </nav>
     </header>
-    <form className={panel} onSubmit={(event) => {
+    <details className={panel}><summary className="cursor-pointer font-semibold">Reporting filters</summary><form onSubmit={(event) => {
       event.preventDefault();
       try { setRange(witaRange(from, through)); setError(''); }
       catch (cause) { setError((cause as Error).message); }
@@ -88,7 +88,7 @@ export function DashboardView(props: {
         <button type="submit" className="self-end rounded-lg bg-slate-900 p-2 text-sm font-semibold text-white">Apply date range</button>
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    </form>
+    </form></details>
     <Analytics key={`${range.fromMs}:${range.toMs}:${retry}`} {...props} range={range} grain={grain} dimension={dimension}
       filters={filters} setFilters={setFilters} retry={() => setRetry((value) => value + 1)} />
   </div>;
@@ -178,7 +178,7 @@ function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, wor
       </div>)}
     </dl>
 
-    <section className={panel}>
+    <details className={panel}><summary className="cursor-pointer font-bold">Detailed analytics</summary><section>
       <h2 className="font-bold">Lead Time and quality</h2>
       <p className="text-sm text-slate-600">Historical averages use recorded timestamp pairs. Active aging uses the server-aligned clock estimate.</p>
       <Table columns={['Metric', 'Average', 'Known / eligible']}>
@@ -240,6 +240,6 @@ function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, wor
         </Table>
         {pages(safeAgingPage, data.activeAging.length, setAgingPage)}
       </>}
-    </section>
+    </section></details>
   </div>;
 }

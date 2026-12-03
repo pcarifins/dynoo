@@ -72,19 +72,27 @@ try {
   await write('staff/'+uid,{manualOnly:{booleanValue:true},active:{booleanValue:true},displayName:{stringValue:'Test device'},
     role:{stringValue:'supervisor'},stationCodes:{arrayValue:{}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
   await page.getByText('Connected · synced',{exact:true}).waitFor();
+  if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:820,height:1180});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'supervisor.png')});}
   await page.getByText('Staging · parallel workshop trial',{exact:true}).waitFor();
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:'TEST-PHASE7',exact:true}).waitFor();
   await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
   await write('staff/'+uid,{manualOnly:{booleanValue:true},active:{booleanValue:true},displayName:{stringValue:'GLT device'},
     role:{stringValue:'operator'},stationCodes:{arrayValue:{values:[{stringValue:'GLT-E'}]}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
-  await page.getByText('GLT device · operator',{exact:true}).waitFor();
+  await page.getByRole('heading',{name:'My Workstation'}).waitFor();
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:/receive|new/i}).first().click();
   await page.getByPlaceholder(/241000/).fill('WORKSHOP-UI');
   await page.getByRole('button',{name:'Register Job Order'}).click();
-  await page.getByRole('row').filter({hasText:'WORKSHOP-UI'}).getByText('In GLT',{exact:true}).click();
-  await page.getByRole('button',{name:'Start GLT',exact:true}).click();
+  await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
+  await page.getByRole('button',{name:'My Workstation'}).click();
+  await page.getByLabel('Authorized workstation').selectOption('GLT-E');
+  await page.getByText('WORKSHOP-UI',{exact:true}).locator('../..').getByRole('button',{name:'Start GLT'}).click();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'My Workstation'}).click();
+  if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'operator.png')});}
+  await page.getByRole('button',{name:'Continue testing'}).click();
+  page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Finish GOOD',exact:true}).click();
   await page.getByRole('dialog').waitFor({state:'hidden'});
   console.log('PASS authorized device receives ordinary JO and completes manual GLT without measurements or a serial number');
@@ -99,8 +107,8 @@ try {
   assert.equal(await page.locator('code').innerText(),uid);
   assert.equal(await page.getByRole('button',{name:'JO Pipeline'}).count(),0);
   console.log('PASS staging device registration, explicit UID grant, scoped history, persistent session, bounded outage recovery and live revocation');
-  const harness=await pinHarness();
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  const harness=await pinHarness();
   await context.route('**/api/pin',async route=>{
     const response=await harness.invoke(route.request().postDataJSON());
     await route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
@@ -111,8 +119,27 @@ try {
   await page.getByText('Connected · synced',{exact:true}).waitFor();
   await page.reload();
   await page.getByText('Connected · synced',{exact:true}).waitFor();
+  await page.setViewportSize({width:1024,height:768});
+  if(process.env.DYNODYN_SCREENSHOTS) await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'monitoring.png')});
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   assert.equal(await page.getByRole('button',{name:/receive new/i}).count(),0);
+  const account=await page.locator('details').filter({hasText:'monitoring account'}).textContent();
+  const pinId=account.match(/Shared monitoring · ([A-Za-z0-9_-]+)/)[1];
+  const record=await (await fetch(harness.base+'/staff/'+pinId,{headers:{Authorization:'Bearer owner'}})).json();
+  await harness.write('staff/'+pinId,{...record.fields,expiresAt:{timestampValue:new Date(Date.now()+22000).toISOString()}});
+  await page.getByRole('button',{name:'Capacity',exact:true}).click();
+  await page.locator('.capacity-board header strong').filter({hasText:/[0-9]:/}).waitFor();
+  await page.getByText('monitoring account',{exact:true}).click();
+  await page.getByText('Offline view ready',{exact:true}).waitFor();
+  await context.setOffline(true);
+  await page.getByText('STALE DATA · Read only',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/receive|allocate|finish|start testing|retest/i}).count(),0);
+  if(process.env.DYNODYN_SCREENSHOTS) await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'offline.png')});
+  await page.getByText('STALE DATA · Read only',{exact:true}).waitFor({state:'hidden',timeout:26000});
+  assert.equal(await page.locator('.capacity-board').count(),0);
+  await harness.write('staff/'+pinId,record.fields);
+  await context.setOffline(false);
+  await page.getByText('Connected · synced',{exact:true}).waitFor();
   await harness.write('systemConfig/pinAccess',{...harness.fields,enabled:{booleanValue:false}});
   await page.getByText(/PIN access is closed/).waitFor();
   console.log('PASS PIN entry, automatic browser grant, read-only monitoring, reload and global revocation');

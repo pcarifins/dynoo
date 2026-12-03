@@ -1,9 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useRef, useEffect, useState, useSyncExternalStore } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { doc, Timestamp, onSnapshot } from 'firebase/firestore';
+import { doc, Timestamp, onSnapshot, runTransaction } from 'firebase/firestore';
+import {LiveElapsed,useServerNow} from './components/ProcessTiming';
 import { Navbar } from './components/Navbar';
 import { StationHubModal } from './components/StationHubModal';
-import { DashboardView } from './components/DashboardView';
+const DashboardView = lazy(() => import('./components/DashboardView').then(module => ({default: module.DashboardView})));
 import { JoPipelineView } from './components/JoPipelineView';
 import { GltGateView } from './components/GltGateView';
 import { PerformanceAreaView } from './components/PerformanceAreaView';
@@ -12,14 +13,14 @@ import { RetestReview } from './components/RetestReview';
 import { ServerClock } from './components/ProcessTiming';
 import { AdminCenter } from './components/AdminCenter';
 import { DigitalChecksheet } from './components/DigitalChecksheet';
-import { NetflixCapacityView } from './components/NetflixCapacityView';
+import { LiveCapacity } from './components/LiveCapacity';
 import { NewJoModal } from './components/NewJoModal';
 import { AccessPage, StaffSignIn } from './components/StaffSignIn';
 import { OrderHistory } from './components/OrderHistory';
 import type { JobOrder, StaffProfile, Workstation } from './types';
 import { INITIAL_WORKSTATIONS } from './data/initialTemplates';
 import {
-  getPendingWrites, initializeMasterData, recentHistoryLimit, subscribePendingWrites, subscribeWorkspace,
+  startTest, getPendingWrites, initializeMasterData, recentHistoryLimit, subscribePendingWrites, subscribeWorkspace,
   type Feed, type FeedData, type FeedEvent,
 } from './services/db';
 import { getFirebase } from './services/firebase';
@@ -33,15 +34,30 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+type OfflineData={jobs:JobOrder[];stations:Workstation[];sync:number;server:number;tick:number;uid:string};
+function Restricted({data,signOut,until,wallUntil,onLock}:{data:OfflineData;signOut:()=>void;until:number;wallUntil:number;onLock:()=>void}){
+  const [tick,setTick]=useState(performance.now());
+  useEffect(()=>{const t=setInterval(()=>setTick(performance.now()),1000);return ()=>clearInterval(t);},[]);
+  useEffect(()=>{const timeout=setTimeout(onLock,Math.max(0,until-performance.now()));return ()=>clearTimeout(timeout);},[until,onLock]);
+  useEffect(()=>{if(Date.now()>=wallUntil || performance.now()>=until)onLock();},[tick,until,wallUntil,onLock]);
+  if(Date.now()>=wallUntil || performance.now()>=until)return null;
+  return <main className="space-y-3 p-4"><p role="status">{navigator.onLine?'Reconnecting':'Offline'}</p><strong>STALE DATA · Read only</strong>
+    <p>Use official manual workshop recording. Revocation cannot be checked while offline.</p>
+    <LiveCapacity jobOrders={data.jobs} workstations={data.stations} lastSync={data.sync} connection={navigator.onLine?'Stale':'Offline'} estimate={data.server+tick-data.tick}/>
+    <button onClick={signOut}>Sign out</button></main>;
+}
 export default function App() {
+  const [generation,reset]=useState(0);
+  useEffect(()=>{const restore=()=>reset(n=>n+1);window.addEventListener('online',restore);return ()=>window.removeEventListener('online',restore);},[]);
+
   try {
-    return <StaffSession firebase={getFirebase()} />;
+    return <StaffSession key={generation} restore={()=>reset(n=>n+1)} firebase={getFirebase()} />;
   } catch (error) {
     return <AccessPage><p role="alert" className="text-sm text-red-700">{errorMessage(error)}</p></AccessPage>;
   }
 }
 
-function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof getFirebase> }) {
+function StaffSession({ restore, firebase: { auth, db } }: { restore:()=>void; firebase: ReturnType<typeof getFirebase> }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [access, setAccess] = useState<{ uid: string; profile: StaffProfile } | null>(null);
   const [accessError, setAccessError] = useState('');
@@ -49,27 +65,75 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
   const [accessRetry, setAccessRetry] = useState(0);
   const [windowOpen, setWindowOpen] = useState(false);
   const [expiry, setExpiry] = useState(0);
+  const snapshot=useRef<OfflineData|null>(null);
+  const lease=useRef(0);
+  const wallDeadline=useRef(0);
+  const [,expire]=useState(0);
+  function invalidateSnapshot(){snapshot.current=null;lease.current=0;expire(n=>n+1);}
   const [pinRole, setPinRole] = useState('');
   const [pinUid, setPinUid] = useState('');
   const [pinWindow, setPinWindow] = useState('');
   useEffect(() => {
     setPinWindow('');
     if (!user || user.uid !== pinUid) return;
-    return onSnapshot(doc(db,'systemConfig','pinAccess'), {includeMetadataChanges:true}, snap =>
-      setPinWindow(!snap.metadata.fromCache && snap.data()?.enabled === true ? user.uid : ''), () => setPinWindow(''));
+    return onSnapshot(doc(db,'systemConfig','pinAccess'), {includeMetadataChanges:true}, snap => {if(!snap.metadata.fromCache && snap.data()?.enabled!==true){invalidateSnapshot();}
+      setPinWindow(!snap.metadata.fromCache && snap.data()?.enabled === true ? user.uid : '');}, () => {invalidateSnapshot();setPinWindow('');});
   }, [db,user,pinUid,accessRetry]);
   const manual = !!user?.isAnonymous;
   useEffect(() => {
     setWindowOpen(false);
     if (!manual || !user || !manualStaging()) return;
-    return onSnapshot(doc(db, 'systemConfig', 'manualAccess'), { includeMetadataChanges: true }, (snap) =>
-      setWindowOpen(!snap.metadata.fromCache && snap.data()?.enabled === true), () => setWindowOpen(false));
+    return onSnapshot(doc(db, 'systemConfig', 'manualAccess'), { includeMetadataChanges: true }, (snap) => {if(!snap.metadata.fromCache && snap.data()?.enabled!==true){invalidateSnapshot();}
+      setWindowOpen(!snap.metadata.fromCache && snap.data()?.enabled === true);}, () => {invalidateSnapshot();setWindowOpen(false);});
   }, [db, manual, user, accessRetry]);
   useEffect(() => {
     if (!manual || !expiry) return;
     const timer = window.setTimeout(() => setExpiry(0), Math.min(2147483647, Math.max(0, expiry - Date.now())));
     return () => window.clearTimeout(timer);
   }, [manual, expiry]);
+  useEffect(()=>{
+    if (!user || !access || access.uid!==user.uid) return;
+    let disposed=false;
+    let deadline:ReturnType<typeof setTimeout>;
+    async function confirm(){
+      const start=performance.now();
+      const wallStart=Date.now();
+      try{
+        const ttl=await runTransaction(db,async tx=>{
+          await tx.get(doc(db,'systemConfig','checksheets')); // Rules require active staff at server request time.
+          const raw=(await tx.get(doc(db,'staff',user!.uid))).data();
+          if (!raw || !raw.active || raw.uatOnly || raw.role!==access!.profile.role ||
+              JSON.stringify(raw.stationCodes)!==JSON.stringify(access!.profile.stationCodes)) return 0;
+          if (!manual) return raw.manualOnly?0:900000;
+          if (!raw.manualOnly || !(raw.expiresAt instanceof Timestamp) || !(await tx.get(doc(db,'systemConfig','manualAccess'))).data()?.enabled) return 0;
+          if(raw.pinIssued && !(await tx.get(doc(db,'systemConfig','pinAccess'))).data()?.enabled)return 0;
+          return Math.min(900000,raw.expiresAt.toMillis()-Date.now());
+        });
+        if(disposed)return;
+        clearTimeout(deadline);lease.current=start+ttl;wallDeadline.current=wallStart+ttl;
+        deadline=setTimeout(()=>{snapshot.current=null;lease.current=0;expire(n=>n+1);},Math.max(0,lease.current-performance.now()));
+      }catch(error){if(!disposed && !connectionFailure(error).retry){invalidateSnapshot();}}
+    }
+    void confirm();const interval=setInterval(()=>{if(navigator.onLine)void confirm();},300000);
+    return ()=>{disposed=true;clearInterval(interval);clearTimeout(deadline);lease.current=0;snapshot.current=null;};
+  },[db,user,access,manual]);
+  const [transportLost,setTransportLost]=useState(false);
+  useEffect(()=>{
+    if(!transportLost || !navigator.onLine || !user)return;
+    let cancelled=false;let probing=false;
+    async function probe(){
+      if(probing)return;
+      probing=true;
+      try {
+        await runTransaction(db,tx=>tx.get(doc(db,'systemConfig','checksheets')));
+        if(!cancelled)restore();
+      } catch(error){
+        if(!cancelled && !connectionFailure(error).retry){snapshot.current=null;lease.current=0;restore();}
+      } finally {probing=false;}
+    }
+    const retry=setInterval(probe,8000);
+    return ()=>{cancelled=true;clearInterval(retry);};
+  },[transportLost,db,user]);
   const [authRetry, setAuthRetry] = useState(0);
   const [authTimedOut, setAuthTimedOut] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
@@ -182,10 +246,18 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
       <p>Checking your session…</p>}
   </AccessPage>;
   if (!user) return <StaffSignIn auth={auth} sessionError={sessionError} />;
+  const saved=snapshot.current;
+  if ((!online || transportLost) && saved?.uid===user.uid && access?.uid===user.uid) {
+    const until=Math.min(lease.current,manual ? saved.tick+expiry-saved.server-5000 : Infinity);
+    if (performance.now()<until && Date.now()<wallDeadline.current && (!manual || Date.now()<expiry)) {
+      return <Restricted data={saved} signOut={endSession} until={until} wallUntil={wallDeadline.current}
+        onLock={()=>{snapshot.current=null;lease.current=0;expire(n=>n+1);}}/>;
+    }
+  }
   if (pinUid === user.uid && pinRole && !expiry && windowOpen && pinWindow === user.uid && online) {
     return <StaffSignIn auth={auth} sessionError={sessionError} renewRole={pinRole} />;
   }
-  if (!access || access.uid !== user.uid || (manual && (!windowOpen || (pinUid === user.uid && pinWindow !== user.uid) || !expiry || !online))) {
+  if (transportLost || !online || !access || access.uid !== user.uid || (manual && (!windowOpen || (pinUid === user.uid && pinWindow !== user.uid) || !expiry || !online))) {
     return (
       <AccessPage>
         <p role="status">{!online ? 'Offline' : reconnecting ? 'Reconnecting' : accessError ? 'Connection check ended' : 'Connecting'}</p>
@@ -201,7 +273,7 @@ function StaffSession({ firebase: { auth, db } }: { firebase: ReturnType<typeof 
       </AccessPage>
     );
   }
-  return <ServerClock key={access.uid} uid={access.uid}><Workspace key={access.uid + access.profile.role} manual={manual} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
+  return <ServerClock key={access.uid} uid={access.uid}><Workspace onTransportLost={()=>setTransportLost(true)} readyOffline={()=>snapshot.current?.uid===access.uid && performance.now()<lease.current} snapshot={snapshot} key={access.uid + access.profile.role} manual={manual} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
 }
 
 const feedNames: Record<Feed, string> = {
@@ -209,7 +281,10 @@ const feedNames: Record<Feed, string> = {
   templates: 'Checksheets',
 };
 
-function Workspace({ manual, uid, profile, onSignOut, sessionError, onReconnect }: {
+function Workspace({ onTransportLost, readyOffline, snapshot, manual, uid, profile, onSignOut, sessionError, onReconnect }: {
+  onTransportLost:()=>void;
+  readyOffline:()=>boolean;
+  snapshot: {current:OfflineData|null};
   manual: boolean;
   uid: string;
   profile: StaffProfile;
@@ -218,17 +293,20 @@ function Workspace({ manual, uid, profile, onSignOut, sessionError, onReconnect 
   sessionError: string;
 }) {
   const scope: OrderScope = manual ? 'manual' : 'operations';
-  return <ScopedWorkspace key={scope} {...{scope, manual, uid, profile, onSignOut, sessionError, onReconnect}} />;
+  return <ScopedWorkspace key={scope} {...{scope, onTransportLost, readyOffline, snapshot, manual, uid, profile, onSignOut, sessionError, onReconnect}} />;
 }
 
-function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, onReconnect}:
+function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual, uid, profile, onSignOut, sessionError, onReconnect}:
   Parameters<typeof Workspace>[0] & {scope: OrderScope}) {
   const [feeds, setFeeds] = useState<Partial<Record<Feed, FeedEvent>>>({});
   const [retry, setRetry] = useState(0);
   const [feedTimedOut, setFeedTimedOut] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [stationCode, setStationCode] = useState('');
-  const [view, setView] = useState('dashboard');
+  const [view, setView] = useState(profile.role === 'operator' ? 'station' : 'dashboard');
+  const confirmed = useRef<Partial<Record<Feed, FeedEvent>>>({});
+  const [starting,setStarting]=useState(false);
+  const [lastSync,setLastSync]=useState(0);
   const [stationHub, setStationHub] = useState(false);
   const [newJo, setNewJo] = useState(false);
   const [gltOrder, setGltOrder] = useState<JobOrder | null>(null);
@@ -239,6 +317,14 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
   const pendingWrites = useSyncExternalStore(subscribePendingWrites, getPendingWrites);
 
   useEffect(() => subscribeWorkspace((event) => {
+    if ('error' in event) delete confirmed.current[event.feed];
+    else if (!event.fromCache && !event.pending) {
+      confirmed.current[event.feed]=event;
+      setLastSync(Date.now());
+    } else if (event.fromCache) {
+      const saved=confirmed.current[event.feed];
+      if (saved && 'rows' in saved) event={...saved,fromCache:true,pending:event.pending};
+    }
     setFeeds((previous) => ({ ...previous, [event.feed]: event }));
   }, undefined, scope), [retry, scope]);
 
@@ -270,6 +356,7 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
   const canManageTemplates = profile.role === 'qaMaster' || profile.role === 'admin';
   const availableStations = workstations.filter((station) => !canOperate || profile.stationCodes.includes(station.code));
   const currentStation = availableStations.find((station) => station.code === stationCode)
+    ?? (canOperate ? availableStations.find(station=>jobOrders.some(job=>job.activeTest?.operatorUid===uid && job.activeTest.stationCode===station.code)) : undefined)
     ?? availableStations.find((station) => station.code === (profile.role === 'qaMaster' ? 'QM' : 'SPV'))
     ?? availableStations[0]
     ?? INITIAL_WORKSTATIONS[profile.role === 'qaMaster' ? 1 : 0];
@@ -279,7 +366,17 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
   const pending = pendingWrites > 0 || feedValues.some((event) => 'pending' in event && event.pending);
   const synced = feedValues.length === Object.keys(feedNames).length &&
     feedValues.every((event) => 'fromCache' in event && !event.fromCache && !event.pending);
+  const serverTime=useServerNow();
+  useEffect(()=>{
+    if(failed.length){snapshot.current=null;return;}
+    if(online && synced && serverTime!==undefined) snapshot.current={uid,jobs:jobOrders,stations:workstations,sync:lastSync,server:serverTime,tick:performance.now()};
+  },[feeds,serverTime,online,synced,uid]);
+  const previouslySynced=useRef(false);
   const cached = feedValues.some((event) => 'fromCache' in event && event.fromCache);
+  useEffect(()=>{
+    if(synced)previouslySynced.current=true;
+    else if(previouslySynced.current && navigator.onLine && (cached || failed.length))onTransportLost();
+  },[synced,cached,failed.length]);
   useEffect(() => {
     setFeedTimedOut(false);
     if (synced || !online) return;
@@ -292,7 +389,7 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
 
   function reconnectFeeds() {
     onReconnect();
-    setFeeds({});
+    setFeeds(Object.fromEntries(Object.entries(confirmed.current).map(([key,event])=>[key,{...event,fromCache:true}])));
     setRetry((count) => count + 1);
   }
 
@@ -324,7 +421,8 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
       (kind === 'glt'
         ? entry.category === 'GLT Inspection Gates' && entry.compatibleGroups.includes(job.group)
         : entry.code === job.assignedStationCode));
-    if (!canOperate || !station) {
+    if (!canOperate) { setHistoryOrder(job); return; }
+    if (!station) {
       setActionError('Use an authorized testing station. Performance job orders also require a supervisor assignment.');
       return;
     }
@@ -349,23 +447,15 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans text-slate-900">
-      <Navbar currentStation={currentStation} currentView={view} onSelectView={selectView}
-        onOpenStationHub={() => setStationHub(true)} urgentCount={urgentCount} staffRole={profile.role} />
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div role="status" className="font-semibold">
-            {connection}{pending && ' · Writes pending'}
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>Staging · parallel workshop trial</span>
-            <span>{profile.displayName} · {profile.role === 'qaMaster' ? 'QA Master' : profile.role}</span>
-            {canManageTemplates && <button type="button" disabled={pending || !synced || !online} onClick={initialize}
-              className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-50">
-              Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}
-            </button>}
-            <button type="button" onClick={onSignOut} className="rounded-md border border-slate-300 px-2 py-1">Sign out</button>
-          </div>
-        </div>
+      <Navbar role={profile.role} view={view} select={selectView} hub={()=>setStationHub(true)} connection={connection}
+        account={<details className="relative"><summary className="cursor-pointer capitalize">{profile.role} account</summary>
+          <div className="absolute right-0 z-50 w-56 break-words rounded border bg-white p-3 shadow">
+            <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p><button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
+      <main className="flex-1 max-w-7xl w-full mx-auto p-3 space-y-3">
+        <div className="flex justify-between text-xs"><span>Staging · parallel workshop trial</span>
+        {canManageTemplates && <button disabled={!synced || !online || pending} onClick={initialize}>Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}</button>}</div>
+        {(!online || cached) && <p role="status">Stale data · elapsed times are estimates. Record offline work manually and reconnect before submitting.</p>}
+        {pending && <p role="status">Writes pending</p>}
         {failed.map((event) => 'error' in event && <p key={event.feed} role="alert" className="text-sm text-red-700">{feedNames[event.feed]}. {event.error}</p>)}
         {feedTimedOut && !failed.length && <p role="alert" className="text-sm text-amber-900">Firestore has not confirmed the workspace data. Check your network and reconnect. Cached rows may be stale.</p>}
         {!synced && online && <button type="button" onClick={reconnectFeeds} className="text-sm underline">Reconnect</button>}
@@ -373,36 +463,59 @@ function ScopedWorkspace({scope, manual, uid, profile, onSignOut, sessionError, 
         {actionMessage && <p role="status" className="text-sm text-emerald-700">{actionMessage}</p>}
         {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}
 
-        {view === 'dashboard' && <DashboardView scope={scope} activeOrders={rows('activeOrders')} workstations={workstations}
+        {view === 'dashboard' && <Suspense fallback={<p>Loading dashboard…</p>}><DashboardView scope={scope} activeOrders={rows('activeOrders')} workstations={workstations}
           activeReady={!!feeds.activeOrders && 'rows' in feeds.activeOrders} synced={synced && online}
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
-          onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} />}
-        {view === 'capacity' && <NetflixCapacityView jobOrders={jobOrders} workstations={workstations} templates={templates}
-          onOpenNewJo={openReceiving} onExecuteGlt={(job) => openGate(job, 'glt')}
-          onExecutePerf={(job) => openGate(job, 'performance')} onBackToStandard={() => selectView('dashboard')} />}
+          onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} /></Suspense>}
+        {view === 'capacity' && <LiveCapacity jobOrders={jobOrders} workstations={workstations} connection={connection} lastSync={lastSync} onOrder={job=>{if(canOperate && synced && online && (job.status==='In GLT'||job.status==='In Performance')) openGate(job,job.status==='In GLT'?'glt':'performance');else setHistoryOrder(job);}} onStation={station=>{if(availableStations.some(s=>s.code===station.code))selectStation(station);}} onBack={()=>selectView('dashboard')}/>}
+        {view === 'station' && canOperate && <section className="bg-white border rounded-xl p-4 space-y-3">
+          <h1 className="font-bold text-xl">My Workstation</h1>
+          <select aria-label="Authorized workstation" className="w-full rounded border p-2" value={currentStation.code} onChange={e=>setStationCode(e.target.value)}>
+            {availableStations.map(s=><option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select>
+          {jobOrders.filter(j=>j.activeTest?.stationCode===currentStation.code ||
+            (j.status==='In GLT' && !j.activeTest && currentStation.category==='GLT Inspection Gates' && currentStation.compatibleGroups.includes(j.group)) ||
+            (j.status==='In Performance' && j.assignedStationCode===currentStation.code)).sort((a,b)=>Number(!!b.activeTest)-Number(!!a.activeTest)||a.queueOrder-b.queueOrder).map(j=>
+            <div key={j.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><div><b>{j.joNumber}</b> · {j.model}<p>{j.componentName} · {j.activeTest?'Testing':'Waiting'}</p>
+            {j.activeTest && <strong className="text-3xl tabular-nums"><LiveElapsed since={j.activeTest.startedAt}/></strong>}</div>
+            <button disabled={starting||!synced||!online||currentStation.status==='Maintenance'||(!!j.activeTest && j.activeTest.operatorUid!==uid)} className="rounded bg-slate-900 px-4 py-3 text-white disabled:opacity-40"
+              onClick={async()=>{
+                const glt=j.status==='In GLT';
+                setStarting(true);setActionError('');
+                try {
+                  if (!j.activeTest) await startTest({joId:j.id,workflowVersion:j.workflowVersion??0,stationCode:currentStation.code,testType:glt?'GLT':'Performance'});
+                  if(glt)setGltOrder(j);else setPerfOrder(j);
+                  selectView(glt?'glt':'performance');
+                } catch(cause){setActionError(errorMessage(cause));} finally{setStarting(false);}
+              }}>{j.activeTest?'Continue testing':j.status==='In GLT'?'Start GLT':'Start Testing'}</button></div>)}
+          <button disabled={!synced||!online} onClick={openReceiving}>Receive JO</button>
+        </section>}
         {view === 'pipeline' && <JoPipelineView scope={scope} jobOrders={jobOrders} onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
+        <fieldset disabled={!synced || !online} className="min-w-0">
         {view === 'glt' && <GltGateView uid={uid} jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
-          onOpenNewJo={openReceiving} selectedJoForGlt={(gltOrder?.productId || gltOrder?.inspectionMode === 'manual') ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
+          onOpenNewJo={canOperate || canDispatch ? openReceiving : undefined} selectedJoForGlt={(gltOrder?.productId || gltOrder?.inspectionMode === 'manual') ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
         {view === 'performance' && <PerformanceAreaView uid={uid} key={currentStation.code} jobOrders={jobOrders}
           workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
           canSubmit={canOperate} selectedJoForPerf={(perfOrder?.productId || perfOrder?.inspectionMode === 'manual') ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
         {view === 'supervisor' && canDispatch && <SupervisorDispatchView jobOrders={jobOrders} workstations={workstations} />}
         {view === 'retest' && canDispatch && <RetestReview jobs={jobOrders.filter((job) => ['Retest Review', 'MRI Review'].includes(job.status))} />}
         {view === 'qamaster' && canManageTemplates && <AdminCenter role={profile.role} uid={uid} stations={workstations} />}
+        </fieldset>
       </main>
       <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-600">
         DynoDyn · Live queues and up to {recentHistoryLimit} recent completed orders
       </footer>
       <StationHubModal isOpen={stationHub} onClose={() => setStationHub(false)} stations={availableStations}
         currentStation={currentStation} onSelectStation={selectStation} />
+      <fieldset disabled={!synced || !online}>
       {view === 'glt' && (gltOrder?.productId || gltOrder?.inspectionMode === 'manual') && <DigitalChecksheet key={gltOrder.id} selected={gltOrder}
         current={jobsById.get(gltOrder.id)} station={currentStation.code} uid={uid} process="GLT" close={() => setGltOrder(null)} />}
       {view === 'performance' && (perfOrder?.productId || perfOrder?.inspectionMode === 'manual') && <DigitalChecksheet key={perfOrder.id} selected={perfOrder}
         current={jobsById.get(perfOrder.id)} station={perfOrder.assignedStationCode ?? currentStation.code}
         uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
       <NewJoModal isOpen={newJo} onClose={() => setNewJo(false)} />
+      </fieldset>
       {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>
   );

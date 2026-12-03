@@ -116,17 +116,35 @@ try {
   await login(adminPage, admin.email);
   await adminPage.getByText('Connected · synced', { exact: true }).waitFor();
   await adminPage.getByText(/Firestore synchronized/).waitFor();
+  if(await adminPage.getByText('Detailed analytics',{exact:true}).count()) await adminPage.getByText('Detailed analytics',{exact:true}).click();
   await adminPage.getByRole('heading', { name: 'Lead Time and quality' }).waitFor();
-  if (capture) await adminPage.screenshot({path: join(capture,'desktop.png')});
+  if (capture) await adminPage.screenshot({path:join(capture,'admin.png')});
+  await adminPage.getByRole('button',{name:'Capacity',exact:true}).click();
+  await adminPage.getByLabel('Station group').selectOption('Power Train');
+  assert.equal(await adminPage.locator('.capacity-grid article').count(),4);
+  for (const [width,height] of [[1920,1080],[3840,2160]]) {
+    await adminPage.setViewportSize({width,height});
+    await adminPage.getByRole('button',{name:'Fullscreen',exact:true}).click();
+    const board=adminPage.locator('.capacity-board:fullscreen');
+    await board.getByRole('button',{name:'Exit fullscreen'}).waitFor();
+    assert.equal(await board.locator('article').count(),10);
+    const dims=await board.evaluate(el=>[el.scrollWidth,el.clientWidth,el.scrollHeight,el.clientHeight,window.innerWidth,window.innerHeight]);
+    assert.ok(dims[0]<=dims[1] && dims[2]<=dims[3],JSON.stringify(dims));
+    if(capture && width===1920) await adminPage.screenshot({path:join(capture,'tv.png')});
+    await adminPage.getByRole('button',{name:'Exit fullscreen'}).click();
+  }
+  await adminPage.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Dashboard'}).click();
   assert.equal(await adminPage.getByRole('button',{name:'UAT Assistant'}).count(),0);
+  if(await adminPage.getByText('Detailed analytics',{exact:true}).count()) await adminPage.getByText('Detailed analytics',{exact:true}).click();
   for (const width of [390, 768]) {
     await adminPage.setViewportSize({width, height: 870});
     await adminPage.getByRole('heading', { name: 'Trends' }).waitFor();
-    if (capture) await adminPage.screenshot({path: join(capture,width + '.png')});
+
     const dimensions = await adminPage.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     assert.equal(dimensions.scroll, dimensions.width, `Page overflow at ${width}px`);
   }
   await adminPage.setViewportSize({width: 1480, height: 920});
+  await adminPage.getByText('Reporting filters',{exact:true}).click();
   await adminPage.getByLabel('Trend period').selectOption('week');
   await adminPage.getByLabel('Trend breakdown').selectOption('station');
   await adminPage.getByRole('button', { name: 'Apply date range' }).click();

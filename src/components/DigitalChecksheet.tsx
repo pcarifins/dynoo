@@ -42,7 +42,7 @@ export function DigitalChecksheet({ selected, current, station, uid, process, cl
         <legend>Manual operator judgment</legend>
         <label>Observation (required for NG)<textarea className="block w-full border rounded p-2" value={notes} onChange={e=>setNotes(e.target.value)} /></label>
         {(['GOOD','NG'] as const).map(result=><button key={result} className="border rounded px-4 py-2" disabled={result==='NG' && !notes.trim()} onClick={async()=>{
-          if (!current) return;
+          if (!current || !window.confirm('Record '+result+' for '+selected.joNumber+'?')) return;
           setBusy(true);
           try { await submitManual({joId:selected.id,workflowVersion:current.workflowVersion ?? 0,stationCode:station,testType:process,result,notes}); close(); }
           catch(cause){setError(String(cause));} finally {setBusy(false);}

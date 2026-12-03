@@ -18,7 +18,7 @@ interface GltGateViewProps {
   jobOrders: JobOrder[];
   currentStation: Workstation;
   canSubmit: boolean;
-  onOpenNewJo: () => void;
+  onOpenNewJo?: () => void;
   selectedJoForGlt: JobOrder | null;
   onSelectJoForGlt: (jo: JobOrder | null) => void;
 }
@@ -115,13 +115,13 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
           </p>
         </div>
 
-        <button
+        {onOpenNewJo && <button
           onClick={onOpenNewJo}
           className="flex items-center gap-1.5 px-4 py-2.5 bg-black hover:bg-neutral-800 text-white font-semibold text-xs rounded-lg transition-colors shadow-xs"
         >
           <Plus className="w-4 h-4" />
           <span>Receive New JO</span>
-        </button>
+        </button>}
       </div>
 
       {/* Queue Header & Item Count (Matches Screenshot 32) */}
@@ -202,16 +202,16 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
               </div>
 
               {/* Black full-width Action Button */}
-              <div className="mt-6">
+              {canTest(job) && <div className="mt-3">
                 <button
                   onClick={() => handleOpenChecksheet(job)}
                   disabled={!canTest(job)}
                   title={canTest(job) ? undefined : 'Select an authorized GLT station for this job order'}
                   className="w-full py-2.5 px-4 bg-black hover:bg-neutral-800 text-white text-xs font-semibold rounded-lg transition-colors"
                 >
-                  Execute Checksheet
+                  Open inspection
                 </button>
-              </div>
+              </div>}
 
             </div>
           );
