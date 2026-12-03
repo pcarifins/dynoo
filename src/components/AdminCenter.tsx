@@ -3,12 +3,14 @@ import { doc, runTransaction, updateDoc, type DocumentData } from 'firebase/fire
 import { getFirebase } from '../services/firebase';
 import { importReference, listCatalog, saveDraft, type CatalogCollection } from '../services/catalog';
 import { publishSheet } from '../services/checksheets';
+import {RoomMasterView} from './RoomMasterView';
+import {compatibilityDraftKind} from '../services/roomMaster';
 import type { StaffRole, Workstation } from '../types';
 
 const sections = {
   catalogProducts: 'Product Master', catalogTemplates: 'Checksheet Master',
   catalogStandards: 'Engineering Standard Profile', catalogRelationships: 'Template Relationship',
-  workstations: 'Workstation Master', catalogAssemblers: 'Assembler Master', staff: 'Staff and User Management',
+  roomMaster: 'Room Compatibility', workstations: 'Workstation Master', catalogAssemblers: 'Assembler Master', staff: 'Staff and User Management',
 } as const;
 
 export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: string; stations: Workstation[] }) {
@@ -26,14 +28,15 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
   const [reload, setReload] = useState(0);
   const staff = tab === 'staff';
   const workstation = tab === 'workstations';
+  const roomMaster = tab === 'roomMaster';
   useEffect(() => {
     let alive = true;
-    if (workstation || staff) return;
+    if (workstation || staff || roomMaster) return;
     const read = listCatalog(db, tab as CatalogCollection);
-    read.then((data) => { if (alive) setRows(data); },
+    read.then((data) => { if (alive) setRows(data.filter(row=>row.kind!==compatibilityDraftKind)); },
       (cause) => { if (alive) setError(cause.message); });
     return () => { alive = false; };
-  }, [db, tab, reload, staff, workstation]);
+  }, [db, tab, reload, staff, workstation, roomMaster]);
 
   function edit(row?: DocumentData) {
     setSelected(row); setId(row?.id ?? ''); setReviewed(false);
@@ -70,7 +73,8 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
       <a className="underline" href={`https://console.firebase.google.com/project/${getFirebase().auth.app.options.projectId}/authentication/users`} target="_blank" rel="noreferrer">Open Firebase Authentication users</a>
       <a className="underline" href={`https://console.firebase.google.com/project/${getFirebase().auth.app.options.projectId}/firestore/databases/-default-/data`} target="_blank" rel="noreferrer">Open staff profile store</a>
     </div>}
-    {!staff && <div className="grid gap-4 md:grid-cols-2">
+    {roomMaster && <RoomMasterView stations={stations}/>}
+    {!staff && !roomMaster && <div className="grid gap-4 md:grid-cols-2">
       <div className="space-y-2">
         <input aria-label="Filter master records" placeholder="Filter master records" value={search} onChange={(event) => setSearch(event.target.value)} className="w-full rounded border p-2 text-sm" />
         <div className="max-h-80 space-y-1 overflow-auto">

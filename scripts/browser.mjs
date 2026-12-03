@@ -190,7 +190,8 @@ try {
   const openOrder = operatorPage.getByRole('button', { name: /receive|new/i }).first();
   await openOrder.click();
   await operatorPage.getByRole('heading', { name: /Receive New Job Order/ }).waitFor();
-  await operatorPage.getByLabel('Product Master').selectOption('pm-engine-hd7857-engineassy');
+  await operatorPage.getByLabel('Unit Model',{exact:true}).selectOption('HD785-7');
+  await operatorPage.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
   await operatorPage.getByPlaceholder(/241000/).fill(orderId);
   await operatorPage.getByPlaceholder('e.g. SAA12V140E-3-10842').fill('BROWSER-SERIAL-1');
   await operatorPage.getByRole('button', { name: 'Register Job Order' }).click();

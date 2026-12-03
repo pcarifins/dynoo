@@ -2,6 +2,7 @@ import { doc, getDocFromServer } from 'firebase/firestore';
 import { getFirebase } from '../services/firebase';
 import { listCatalog } from '../services/catalog';
 import type { Product } from '../services/checksheets';
+import {receivingProducts,compatibilityReference,type ReceivingProduct} from '../services/roomMaster';
 import React, { useEffect, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
@@ -18,77 +19,42 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   onClose,
 }) => {
   const [joNumber, setJoNumber] = useState('');
-  const [group, setGroup] = useState<'Engine' | 'Power Train'>(fixedGroup);
-  const [componentName, setComponentName] = useState(fixedGroup==='Engine' ? 'Engine Assy' : 'Transmission');
-  const [model, setModel] = useState('HD785-7');
+  const [model,setModel]=useState('');
+  const [search,setSearch]=useState('');
   const [serialNumber, setSerialNumber] = useState('');
   const [priority, setPriority] = useState<'Normal' | 'Urgent'>('Normal');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [catalog, setCatalog] = useState<ReceivingProduct[]>([]);
   const [assemblers, setAssemblers] = useState<{ id: string; name: string }[]>([]);
   const [catalogRequired, setCatalogRequired] = useState(false);
   const [core, setCore] = useState(false);
   const [ready, setReady] = useState(false);
   const [productId, setProductId] = useState('');
   const [assembler, setAssembler] = useState('');
-  const product = catalog.find((entry) => entry.id === productId);
+  const product = catalog.find((entry) => entry.id === productId && entry.unitModel===model);
+  const models=[...new Set(catalog.map(p=>p.unitModel))].sort();
+  const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
+  const reference=product?compatibilityReference(product):undefined;
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
-    setReady(false); setErrorMsg('');
+    setReady(false); setErrorMsg(''); setProductId(''); setModel(''); setSearch('');
     const { db } = getFirebase();
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
       getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
       if (!alive) return;
-      setCatalog(products.filter((entry) => entry.active && entry.group===fixedGroup) as Product[]);
+      setCatalog(receivingProducts(products as Product[],fixedGroup,trial.data()?.enabled===true));
       setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
       setCore(trial.data()?.enabled === true);
       setCatalogRequired(trial.data()?.enabled !== true && config.data()?.enabled === true);
       setReady(true);
     }, (cause) => { if (alive) setErrorMsg(cause.message); });
     return () => { alive = false; };
-  }, [isOpen]);
+  }, [isOpen,fixedGroup]);
 
   if (!isOpen) return null;
-
-  // 15 Komatsu QA Checksheet component categories aligned with master engineering standards
-  const componentOptions: Record<'Engine' | 'Power Train', string[]> = {
-    'Engine': [
-      'Engine Assy',
-      'Cylinder Head',
-      'Water Pump',
-      'Fuel Injection Pump',
-      'Turbocharger',
-      'Oil Pump',
-      'Hydraulic Cylinder'
-    ],
-    'Power Train': [
-      'Transmission',
-      'Torque Converter',
-      'Main Hydraulic Pump',
-      'Final Drive',
-      'Differential',
-      'Steering & Brake Valve',
-      'Travel & Swing Motor',
-      'Control Valve'
-    ]
-  };
-
-  // Komatsu Unit Models list
-  const unitModelOptions = [
-    'HD785-7',
-    'PC1250-8',
-    'PC2000-8',
-    'PC300-8',
-    'D155A-6R',
-    'D85ESS-2',
-    'D375A-6',
-    'HM400-3',
-    'GD535-5',
-    'WA500-6'
-  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,7 +69,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       return;
     }
 
-    if (!ready || (catalogRequired && !product)) {
+    if (!ready || !product || (catalogRequired && product.source!=='live')) {
       setErrorMsg('Select an active Product Master record.');
       return;
     }
@@ -112,10 +78,10 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       await createJobOrder({
         joNumber: joNumber.trim(),
         expectedManual: core,
-        ...(product && !core ? { productId: product.id } : {}),
-        group: product?.group ?? group,
-        componentName: product?.component ?? componentName,
-        model: product?.unitModel ?? model,
+        ...(!core ? { productId: product.id } : {}),
+        group: fixedGroup,
+        componentName: product.component,
+        model: product.unitModel,
         assembler,
         serialNumber: serialNumber.trim(),
         priority,
@@ -173,13 +139,6 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
           
           {/* JO Number & Group */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="block text-sm">Product Master
-              <select className="block w-full rounded border p-2" required={catalogRequired} value={productId}
-                onChange={(event) => setProductId(event.target.value)}>
-                <option value="">{catalogRequired ? 'Select product and model' : 'Use existing reception fields'}</option>
-                {catalog.map((entry) => <option key={entry.id} value={entry.id}>{entry.unitModel} · {entry.component}</option>)}
-              </select>
-            </label>
             <label className="block text-sm">Assembler
               <select className="block w-full rounded border p-2" value={assembler} onChange={(event) => setAssembler(event.target.value)}>
                 <option value="">Select assembler</option>
@@ -203,62 +162,31 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               </span>
             </div>
 
-            {!product && <div>
-              <label className="block text-xs font-bold text-slate-900 mb-1">
-                Component Group *
-              </label>
-              <select
-                disabled
-                value={group}
-                onChange={(e) => {
-                  const newGrp = e.target.value as 'Engine' | 'Power Train';
-                  setGroup(newGrp);
-                  setComponentName(componentOptions[newGrp][0]);
-                }}
-                className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
-              >
-                <option value="Engine">Engine</option>
-                <option value="Power Train">Power Train</option>
+            <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{fixedGroup==='Engine'?'Engine':'PT-PPM'} · registered GLT gate</p></div>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-3 space-y-3">
+            <label className="block text-xs font-bold">Search component / model
+              <input className="block w-full rounded border p-2 mt-1" placeholder="Search HD785-7, TORQFLOW..." value={search} onChange={e=>{setSearch(e.target.value);setModel('');setProductId('');}}/>
+            </label>
+            <label className="block text-sm">Unit Model
+              <select className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>
+                <option value="">Select unit model</option>{filteredModels.map(m=><option key={m}>{m}</option>)}
               </select>
+            </label>
+            <label className="block text-sm">Product Master
+              <select className="block w-full rounded border p-2" required disabled={!model} value={productId} onChange={e=>setProductId(e.target.value)}>
+                <option value="">Select component model</option>{catalog.filter(p=>p.unitModel===model&&(!search||(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase()))).map(p=><option key={p.id} value={p.id}>{p.component} · {p.id}</option>)}
+              </select>
+            </label>
+            {ready&&!catalog.length&&<p className="text-sm text-amber-700">No active eligible product master records. Ask QA Master to review the catalog.</p>}
+            {product&&reference&&<div className="rounded bg-slate-50 p-2 text-xs space-y-1">
+              <p className="font-semibold">{product.unitModel} · {product.component}</p>
+              <p>Reference rooms (not authorization): {reference.rooms.join(', ')||'Not mapped'}</p>
+              {reference.issues.map(issue=><p key={issue} className="text-amber-700">{issue}</p>)}
+              <p>{core?'Manual trial: component/model recorded; product binding and compatibility enforcement deferred.': 'Published checksheets remain required by existing workflow.'}</p>
+              {product.source==='reference'&&<p>Bundled reference only · not an imported or approved live record.</p>}
             </div>}
           </div>
-
-          {/* Component Name & Unit Model */}
-          {!product && <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-900 mb-1">
-                Component Name *
-              </label>
-              <select
-                value={componentName}
-                onChange={(e) => setComponentName(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
-              >
-                {componentOptions[group].map((comp) => (
-                  <option key={comp} value={comp}>
-                    {comp}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-900 mb-1">
-                Unit Model *
-              </label>
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
-              >
-                {unitModelOptions.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>}
 
           {/* Serial Number & Delivery Priority */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -320,7 +248,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !ready}
+              disabled={isSubmitting || !ready || !product}
               className="px-5 py-2 text-xs font-bold bg-[#0F2744] hover:bg-slate-800 text-amber-400 rounded-lg transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
             >
               {isSubmitting ? (

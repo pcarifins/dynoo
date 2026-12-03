@@ -1,0 +1,7 @@
+# Package B: reference room master
+
+The bundled AQuality PRO catalog is retained unchanged (169 products, 32 unit models). The Room Compatibility tab shows ten confirmed room specializations and reference line mappings; it does not change live workstation definitions. Review proposals are stored only on explicit QA Master/admin save in catalogRelationships/compat-<productId>, using the existing revisioned draft mechanism and kind ROOM_COMPATIBILITY_DRAFT. They are not checksheet relationships or authorization. The original product IDs, relationships, bindings and approval records remain untouched.
+
+Receiving selects a unit model and component from active live products. During manual core trial only, missing live products can be selected from the bundled reference; live inactive records suppress the corresponding reference. Manual JO stores the component and model as before, not a product binding. Digital mode still requires a live product and published GLT/Performance bindings. Cylinder is excluded from GLT receiving; its direct route, group changes, compatibility enforcement, and assembly date persistence require Package C. Existing room definitions and allocation behavior are unchanged. Dyno model limits, WA600-3 Torque Converter, and HD785-7 front axle exceptions require explicit review. No proposal authorizes testing.
+
+No automatic import, live data change, rules update or deployment in this package. Existing Import missing AQuality PRO drafts is an explicit administrator/QA action.

@@ -83,6 +83,8 @@ try {
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:/receive|new/i}).first().click();
   await page.getByPlaceholder(/241000/).fill('WORKSHOP-UI');
+  await page.getByLabel('Unit Model',{exact:true}).selectOption('HD785-7');
+  await page.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
   await page.getByRole('button',{name:'Register Job Order'}).click();
   await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
   await page.getByRole('button',{name:'GLT Workspace'}).click();
