@@ -79,17 +79,17 @@ try {
   await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
   await write('staff/'+uid,{manualOnly:{booleanValue:true},active:{booleanValue:true},displayName:{stringValue:'GLT device'},
     role:{stringValue:'operator'},stationCodes:{arrayValue:{values:[{stringValue:'GLT-E'}]}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
-  await page.getByRole('heading',{name:'My Workstation'}).waitFor();
+  await page.getByRole('heading',{name:/GLT Engine Gate.*GLT-E/}).waitFor();
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:/receive|new/i}).first().click();
   await page.getByPlaceholder(/241000/).fill('WORKSHOP-UI');
   await page.getByRole('button',{name:'Register Job Order'}).click();
   await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
-  await page.getByRole('button',{name:'My Workstation'}).click();
+  await page.getByRole('button',{name:'GLT Workspace'}).click();
   assert.equal(await page.getByLabel('Authorized workstation').count(),0);
   await page.getByText('WORKSHOP-UI',{exact:true}).locator('../..').getByRole('button',{name:'Start GLT'}).click();
   await page.getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:'My Workstation'}).click();
+  await page.getByRole('button',{name:'GLT Workspace'}).click();
   if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'operator.png')});}
   await page.getByRole('button',{name:'Continue testing'}).click();
   page.once('dialog',dialog=>dialog.accept());

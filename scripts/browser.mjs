@@ -144,10 +144,10 @@ try {
     assert.equal(dimensions.scroll, dimensions.width, `Page overflow at ${width}px`);
   }
   await adminPage.setViewportSize({width: 1480, height: 920});
-  await adminPage.getByText('Reporting filters',{exact:true}).click();
-  await adminPage.getByLabel('Trend period').selectOption('week');
+  await adminPage.getByLabel('Reporting month').fill(new Date(Date.now()+8*3600000).toISOString().slice(0,7));
   await adminPage.getByLabel('Trend breakdown').selectOption('station');
-  await adminPage.getByRole('button', { name: 'Apply date range' }).click();
+  await adminPage.getByRole('heading',{name:'Weekly evaluation'}).waitFor();
+  await adminPage.getByRole('heading',{name:'Weekly testing achievement'}).waitFor();
   console.log('PASS dashboard reporting controls and mobile/tablet layouts');
   await adminPage.getByRole('button', { name: 'JO Pipeline' }).click();
   for (const [id, expected] of [['CERT-BROWSER-FIRST', 'First-pass GOOD'], ['CERT-BROWSER-RETEST', 'GOOD after retest']]) {
@@ -222,7 +222,7 @@ try {
   await digital.getByRole('button', { name: 'Submit checksheet' }).click();
   console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
   await adminPage.getByRole('row').filter({ hasText: orderId }).getByText('In Performance', { exact: true }).waitFor();
-  await adminPage.getByRole('button', { name: 'Supervisor SLA' }).click();
+  await adminPage.getByRole('button', { name: 'Allocation' }).click();
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
   await stationSelect.selectOption('D1');
   await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();

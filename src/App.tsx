@@ -477,14 +477,17 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           activeReady={!!feeds.activeOrders && 'rows' in feeds.activeOrders} synced={synced && online}
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
           onOpenNewJo={receiveGroup ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} /></Suspense>}
-        {view === 'capacity' && <LiveCapacity jobOrders={operatorJobs} workstations={workstations} connection={connection} lastSync={lastSync} onOrder={job=>{if(canOperate && synced && online && (job.status==='In GLT'||job.status==='In Performance')) openGate(job,job.status==='In GLT'?'glt':'performance');else setHistoryOrder(job);}} onStation={canOperate ? undefined : station=>{if(availableStations.some(s=>s.code===station.code))selectStation(station);}} onBack={()=>selectView(performanceOperator?'station':'dashboard')}/>}
+        {view === 'capacity' && <LiveCapacity scope={scope} jobOrders={operatorJobs} workstations={workstations} connection={connection} lastSync={lastSync} onOrder={job=>{if(canOperate && synced && online && (job.status==='In GLT'||job.status==='In Performance')) openGate(job,job.status==='In GLT'?'glt':'performance');else setHistoryOrder(job);}} onStation={canOperate ? undefined : station=>{if(availableStations.some(s=>s.code===station.code))selectStation(station);}} onBack={()=>selectView(performanceOperator?'station':'dashboard')}/>}
         {view === 'station' && canOperate && <section className="bg-white border rounded-xl p-4 space-y-3">
-          <h1 className="font-bold text-xl">My Workstation</h1>
-          <p>{availableStations[0]?.name ?? 'Station unavailable'} · {profile.stationCodes[0]}</p>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div>
+          <h1 className="font-bold text-xl">{availableStations[0]?.name ?? 'Station unavailable'} — {profile.stationCodes[0]}</h1>
+          <p className="text-sm text-slate-500">{receiveGroup?'GLT Workspace':'Testing Workspace'} · Registered device</p></div>
+          {receiveGroup && <button className="rounded-lg bg-slate-900 px-4 py-2 text-white disabled:opacity-40" disabled={!synced||!online} onClick={openReceiving}>Receive JO</button>}</div>
+          <h2 className="text-sm font-semibold">Active testing & waiting queue</h2>
           {operatorJobs.filter(j=>j.activeTest?.stationCode===currentStation.code ||
             (j.status==='In GLT' && !j.activeTest && currentStation.category==='GLT Inspection Gates' && currentStation.compatibleGroups.includes(j.group)) ||
             (j.status==='In Performance' && j.gltStatus==='GOOD' && currentStation.compatibleGroups.includes(j.group) && j.assignedStationCode===currentStation.code)).sort((a,b)=>Number(!!b.activeTest)-Number(!!a.activeTest)||a.queueOrder-b.queueOrder).map(j=>
-            <div key={j.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><div><b>{j.joNumber}</b> · {j.model}<p>{j.componentName} · {j.activeTest?'Testing':'Waiting'}</p>
+            <div key={j.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-slate-50 p-4"><div><b>{j.joNumber}</b> · {j.model}<p>{j.componentName} · {j.activeTest?'Testing':'Waiting'}</p>
             {j.activeTest && <strong className="text-3xl tabular-nums"><LiveElapsed since={j.activeTest.startedAt}/></strong>}</div>
             <button disabled={!availableStations.length||starting||!synced||!online||currentStation.status==='Maintenance'||(!!j.activeTest && j.activeTest.operatorUid!==uid)} className="rounded bg-slate-900 px-4 py-3 text-white disabled:opacity-40"
               onClick={async()=>{
@@ -496,7 +499,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
                   selectView(glt?'glt':'performance');
                 } catch(cause){setActionError(errorMessage(cause));} finally{setStarting(false);}
               }}>{j.activeTest?'Continue testing':j.status==='In GLT'?'Start GLT':'Start Testing'}</button></div>)}
-          {receiveGroup && <button disabled={!synced||!online} onClick={openReceiving}>Receive JO</button>}
+          {!operatorJobs.some(j=>j.activeTest?.stationCode===currentStation.code || (j.status==='In GLT' && !j.activeTest && currentStation.category==='GLT Inspection Gates' && currentStation.compatibleGroups.includes(j.group)) || (j.status==='In Performance' && j.gltStatus==='GOOD' && currentStation.compatibleGroups.includes(j.group) && j.assignedStationCode===currentStation.code)) && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-slate-500">No eligible job orders. Waiting for receipt or supervisor assignment.</p>}
         </section>}
         {view === 'pipeline' && <JoPipelineView allowLookup={!performanceOperator} scope={scope} jobOrders={operatorJobs} onOpenNewJo={receiveGroup ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}

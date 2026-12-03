@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getFirebase } from '../services/firebase';
-import { calculateKpis, witaDay, witaRange, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
+import { bucket, calculateKpis, witaDay, witaRange, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
 import { emptyKpiFeed, loadAttemptOrders, subscribeKpiFeeds } from '../services/kpiFeeds';
 import { formatDuration } from '../services/leadTime';
 import type { JobOrder, Workstation } from '../types';
@@ -40,61 +40,39 @@ function Selector({ label, items, value, choose }: {
   </label>;
 }
 
-import { OperationsOverview } from './OperationsOverview';
 import type { OrderScope } from '../services/operationalQueries';
 export function DashboardView(props: {
   scope: OrderScope; activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
   onNavigateToGlt: () => void; onNavigateToPerf: () => void; onOpenNewJo?: () => void; onNavigateToCapacity: () => void;
 }) {
-  const [from, setFrom] = useState(() => witaDay(Date.now() - 6 * 86400000));
-  const [through, setThrough] = useState(() => witaDay(Date.now()));
-  const [range, setRange] = useState(() => witaRange(from, through));
-  const [grain, setGrain] = useState<Grain>('day');
-  const [dimension, setDimension] = useState<Dimension>('group');
+  const [month,setMonth] = useState(() => witaDay(Date.now()).slice(0,7));
+  const range = useMemo(() => {
+    const last = new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
+    return witaRange(month+'-01',last);
+  },[month]);
+  const grain: Grain = 'week';
+  const [dimension,setDimension] = useState<Dimension>('group');
   const [filters, setFilters] = useState<Filters>({ group: '', product: '', model: '' });
-  const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
 
   return <div className="space-y-4">
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><h1 className="text-2xl font-bold">Real-time Operations</h1>
-        <p className="text-sm text-slate-600">Active operations and selected period reporting · Asia/Makassar (WITA)</p></div>
-      <nav aria-label="Operations" className="flex flex-wrap gap-2 text-sm">
-        {[[props.onOpenNewJo, 'Receive JO'], [props.onNavigateToGlt, 'GLT queue'],
-          [props.onNavigateToPerf, 'Performance queue'], [props.onNavigateToCapacity, 'Workstations']].map(([action, label]) =>
-          action && <button type="button" key={label as string} className="rounded-lg border bg-white px-3 py-2"
-            onClick={action as () => void}>{label as string}</button>)}
-      </nav>
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="text-2xl font-bold">Monthly Performance</h1>
+        <p className="text-sm text-slate-600">Weekly evaluation · Monthly reporting · WITA</p></div>
+      <label className="text-sm font-medium">Reporting month<input aria-label="Reporting month" className={input} type="month" value={month}
+        max={witaDay(Date.now()).slice(0,7)} min="2000-01" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)&&e.target.value<=witaDay(Date.now()).slice(0,7)&&e.target.value>='2000-01')setMonth(e.target.value);}} /></label>
     </header>
-    <details className={panel}><summary className="cursor-pointer font-semibold">Reporting filters</summary><form onSubmit={(event) => {
-      event.preventDefault();
-      try { setRange(witaRange(from, through)); setError(''); }
-      catch (cause) { setError((cause as Error).message); }
-    }}>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <label className="text-sm font-medium">From (WITA)<input className={input} type="date" value={from}
-          required onChange={(event) => setFrom(event.target.value)} /></label>
-        <label className="text-sm font-medium">Through (WITA)<input className={input} type="date" value={through}
-          required onChange={(event) => setThrough(event.target.value)} /></label>
-        <label className="text-sm font-medium">Trend period<select className={input} value={grain}
-          onChange={(event) => setGrain(event.target.value as Grain)}>
-          <option value="day">Day</option><option value="week">Week (Monday)</option><option value="month">Month</option>
-        </select></label>
-        <label className="text-sm font-medium">Trend breakdown<select className={input} value={dimension}
-          onChange={(event) => setDimension(event.target.value as Dimension)}>
-          <option value="group">Component group</option><option value="product">Product</option>
-          <option value="model">Model</option><option value="station">Workstation</option>
-        </select></label>
-        <button type="submit" className="self-end rounded-lg bg-slate-900 p-2 text-sm font-semibold text-white">Apply date range</button>
-      </div>
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    </form></details>
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <label>Trend breakdown <select className="rounded border bg-white p-2" value={dimension} onChange={e=>setDimension(e.target.value as Dimension)}>
+        <option value="group">Component group</option><option value="product">Product</option><option value="model">Model</option><option value="station">Workstation</option>
+      </select></label>
+    </div>
     <Analytics key={`${range.fromMs}:${range.toMs}:${retry}`} {...props} range={range} grain={grain} dimension={dimension}
       filters={filters} setFilters={setFilters} retry={() => setRetry((value) => value + 1)} />
   </div>;
 }
 
-function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry }: {
+function Analytics({ scope, activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry }: {
   scope: OrderScope; activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
   onNavigateToGlt: () => void; onNavigateToPerf: () => void;
   range: Range; grain: Grain; dimension: Dimension; filters: Filters; setFilters: (filters: Filters) => void; retry: () => void;
@@ -143,10 +121,22 @@ function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, wor
     </div>;
   }
 
+  const weeks = useMemo(() => {
+    const result: {label:string;range:Range;data:ReturnType<typeof calculateKpis>;future:boolean}[] = [];
+    for(let cursor=range.fromMs;cursor<range.toMs;){
+      const monday=Date.parse(bucket(cursor,'week')+'T00:00:00Z')-8*3600000;
+      const end=Math.min(range.toMs,monday+7*86400000);
+      const weekRange={fromMs:cursor,toMs:end};
+      result.push({label:'W'+(result.length+1),range:weekRange,future:cursor>(now??Date.now()),
+        data:calculateKpis({scope,...feed.data,active:activeOrders,stations:workstations,related:Object.values(related).filter((j):j is JobOrder=>!!j),range:weekRange,now,filters,grain:'week',dimension})});
+      cursor=end;
+    }
+    return result;
+  },[range,now,scope,feed.data,activeOrders,workstations,related,filters,dimension]);
+  const reportReady=periodReady && !missing && !joinError;
+  const hour=(v:number|undefined)=>v===undefined?undefined:v/3600000;
+  const points=(fn:(v:typeof data)=>number|undefined)=>weeks.map(w=>({label:w.label,value:reportReady&&!w.future?fn(w.data):undefined}));
   return <div className="space-y-4">
-    {activeReady && <OperationsOverview active={data.activeAging.map(({job}) => job)} now={now} finishGltCount={display(data.gltCompleted)}
-      finishPerfCount={display(data.completed)} lead={periodReady ? formatDuration(data.durations.total.average) : '—'}
-      aging={formatDuration(data.durations.aging.average)} onNavigateToGlt={onNavigateToGlt} onNavigateToPerf={onNavigateToPerf} />}
     <section className={panel} aria-label="Data coverage and freshness">
       <p role="status" className="text-sm font-semibold">
         {dates} · {feed.loading ? 'Loading report' : feed.error ? 'Report unavailable' : feed.pending ? 'Writes pending confirmation' :
@@ -168,16 +158,44 @@ function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, wor
       </div>
     </section>
 
-    <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+    <dl className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
       {[
-        ['Received in period', display(data.received)], ['Active now', activeReady ? data.active : '—'],
-        ['Completed GOOD in period', display(data.completed)], ['JO with NG in period', display(data.ngOrders)],
-        ['Awaiting retest now', activeReady ? data.awaitingRetest : '—'],
-      ].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-4">
-        <dt className="text-sm text-slate-600">{label}</dt><dd className="mt-1 text-2xl font-bold tabular-nums">{value}</dd>
+        ['Received JO',display(data.received),'text-sky-700'],
+        ['GLT GOOD',display(data.gltCompleted),'text-sky-700'],
+        ['Final GOOD',display(data.completed),'text-emerald-700'],
+        ['Average total LT',periodReady?formatDuration(data.durations.total.average):'—','text-purple-700'],
+        ['Performance FPY',periodReady?rate(data.firstPass.numerator,data.firstPass.denominator):'—','text-emerald-700'],
+        ['JO with NG',display(data.ngOrders),'text-red-700'],
+      ].map(([label,value,color])=><div key={label} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
+        <dt className="text-xs text-slate-600">{label}</dt><dd className={'mt-2 text-xl font-bold tabular-nums break-words '+color}>{value}</dd>
       </div>)}
     </dl>
-
+    <section className="grid gap-3 lg:grid-cols-2" aria-label="Weekly performance charts">
+      <MetricChart title="Weekly testing achievement" series={[{name:'Received JO',color:'#0ea5e9',points:points(v=>v.received)},{name:'Final GOOD',color:'#10b981',points:points(v=>v.completed)}]}/>
+      <MetricChart title="Weekly total Lead Time (hours)" line series={[{name:'Average total LT',color:'#9333ea',points:points(v=>hour(v.durations.total.average))}]}/>
+      <MetricChart title="Waiting and process time (hours)" series={[
+        {name:'GLT waiting',color:'#94a3b8',points:points(v=>hour(v.durations.gltWait.average))},
+        {name:'GLT process',color:'#0ea5e9',points:points(v=>hour(v.durations.gltRun.average))},
+        {name:'Testing waiting',color:'#f59e0b',points:points(v=>hour(v.durations.performanceWait.average))},
+        {name:'Testing process',color:'#10b981',points:points(v=>hour(v.durations.performanceRun.average))}]} note="Independent stage averages; not an additive total."/>
+      <MetricChart title="Weekly performance first-pass yield (%)" line ceiling={100} series={[{name:'FPY',color:'#10b981',points:points(v=>v.firstPass.denominator?100*v.firstPass.numerator/v.firstPass.denominator:undefined)}]}/>
+      <MetricChart title="Weekly NG and retest orders" series={[{name:'NG JO',color:'#ef4444',points:points(v=>v.ngOrders)},{name:'Retested JO',color:'#f59e0b',points:points(v=>v.retestRate.numerator)}]}/>
+      <MetricChart title="Monthly workstation throughput" series={[{name:'Finished attempts (all judgments)',color:'#0ea5e9',points:data.stations.map(s=>({label:s.code,value:reportReady?s.finished:undefined}))}]}/>
+    </section>
+    <section className={panel}><h2 className="font-bold">Weekly evaluation</h2>
+      <p className="text-xs text-slate-600">{weeks.map(w=>w.label+': '+witaDay(w.range.fromMs).slice(5)+'–'+witaDay(w.range.toMs-1).slice(5)).join(' · ')}. Future weeks are blank; current week is partial.</p>
+      <Table columns={['KPI',...weeks.map(w=>w.label),'Monthly']}>
+        {([
+          ['Received JO',(v:typeof data)=>v.received],
+          ['GLT GOOD',(v:typeof data)=>v.gltCompleted],
+          ['Final GOOD',(v:typeof data)=>v.completed],
+          ['NG JO',(v:typeof data)=>v.ngOrders],
+          ['Retested JO',(v:typeof data)=>v.retestRate.numerator],
+          ['Average total LT',(v:typeof data)=>formatDuration(v.durations.total.average)],
+          ['Performance FPY',(v:typeof data)=>rate(v.firstPass.numerator,v.firstPass.denominator)],
+        ] as const).map(([label,fn])=><Row key={label} cells={[label,...weeks.map(w=>reportReady&&!w.future?fn(w.data):'—'),reportReady?fn(data):'—']}/>)}
+      </Table><p className="text-xs text-slate-600">Monthly values are calculated directly from period records. Distinct JO counts may overlap across weeks.</p>
+    </section>
     <details className={panel}><summary className="cursor-pointer font-bold">Detailed analytics</summary><section>
       <h2 className="font-bold">Lead Time and quality</h2>
       <p className="text-sm text-slate-600">Historical averages use recorded timestamp pairs. Active aging uses the server-aligned clock estimate.</p>
@@ -242,4 +260,26 @@ function Analytics({ onNavigateToGlt, onNavigateToPerf, scope, activeOrders, wor
       </>}
     </section></details>
   </div>;
+}
+
+type MetricSeries={name:string;color:string;points:{label:string;value:number|undefined}[]};
+function MetricChart({title,series,line=false,ceiling,note}:{title:string;series:MetricSeries[];line?:boolean;ceiling?:number;note?:string}){
+  const labels=series[0]?.points.map(p=>p.label)??[];
+  const values=series.flatMap(s=>s.points.map(p=>p.value)).filter((v):v is number=>v!==undefined);
+  const max=ceiling??Math.max(1,...values);
+  const width=480,height=190,left=42,top=15,bottom=145,step=(width-left-12)/Math.max(1,labels.length);
+  const x=(i:number)=>left+step*(i+.5),y=(v:number)=>bottom-(bottom-top)*v/max;
+  return <section className={panel}><h2 className="font-bold">{title}</h2>
+    {values.length===0?<div className="min-h-36 grid place-items-center text-sm text-slate-500">No confirmed data available</div>:<svg role="img" aria-label={title} viewBox={`0 0 ${width} ${height}`} className="w-full">
+      {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={left} x2={width-12} y1={y(max*f)} y2={y(max*f)} stroke="#e2e8f0"/><text x={left-5} y={y(max*f)+3} fontSize="10" textAnchor="end" fill="#64748b">{Number((max*f).toFixed(1))}</text></g>)}
+      {labels.map((l,i)=><text key={l} x={x(i)} y={bottom+18} textAnchor="middle" fontSize={labels.length>8?9:11} fill="#475569">{l}</text>)}
+      {series.map((s,k)=><g key={s.name}>{s.points.map((p,i)=>{
+        if(p.value===undefined)return null;
+        const v=p.value,prev=s.points[i-1]?.value,bw=step*.76/series.length;
+        return line?<g key={i}>{prev!==undefined&&<line x1={x(i-1)} y1={y(prev)} x2={x(i)} y2={y(v)} stroke={s.color} strokeWidth="2.5"/>}<circle cx={x(i)} cy={y(v)} r="4" fill={s.color}><title>{p.label}: {v.toFixed(2)}</title></circle></g>:<rect key={i} x={x(i)-step*.38+k*bw} y={y(v)} width={Math.max(1,bw-2)} height={Math.max(0,bottom-y(v))} rx="2" fill={s.color}><title>{p.label} · {s.name}: {v.toFixed(2)}</title></rect>;
+      })}</g>)}
+    </svg>}
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{series.map(s=><span key={s.name} className="inline-flex items-center gap-1"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{background:s.color}}/>{s.name}</span>)}</div>
+    {note&&<p className="text-xs text-slate-600">{note}</p>}
+  </section>;
 }
