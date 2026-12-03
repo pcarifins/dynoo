@@ -164,10 +164,13 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   });
   await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
   const cylinder=await actor();
-  await grant(cylinder,'operator',['TB-CYL']);
-  const product=referenceProducts.find(p=>p.compGroup==='Cylinder');
+  await harness.write('operatorDevices/'+cylinder.uid,{stationCode:{stringValue:'TB-CYL'}});
+  const cylinderPin=await harness.invoke({role:'operator',pin:harness.env.PIN_OPERATOR,idToken:await cylinder.user.getIdToken()});
+  assert.equal(cylinderPin.status,200,await cylinderPin.text());
+  const product=referenceProducts.find(p=>p.id==='pm-cylinder-hd4657r-hoistcylinder');
+  assert.ok(product, 'HD465-7R Hoist Cylinder reference exists');
   await saveDraft(admin.db,'catalogProducts',product.id,product,0);
-  const direct={group:product.group,joNumber:'CYLINDER-01',model:product.unitModel,componentName:product.component,
+  const direct={group:product.group,joNumber:'TEST-CYL-001',model:product.unitModel,componentName:product.component,
     productId:product.id,expectedManual:true,assemblyDate:'2020-01-01',serialNumber:'',priority:'Normal'};
   await assert.rejects(cylinder.flow.createJobOrder(direct),/approved workstation/);
   await approve(product.id,'TB-CYL');

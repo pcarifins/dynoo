@@ -29,7 +29,8 @@ service cloud.firestore {
 
     function operatorStation(profile) {
       return profile.stationCodes.size() == 1 && testingStation(profile.stationCodes[0]) &&
-        (!profile.get('pinIssued', false) || profile.stationCodes[0] == deviceStation(request.auth.uid));
+        (!profile.get('pinIssued', false) || profile.stationCodes[0] ==
+          get(/databases/$(database)/documents/operatorDevices/$(request.auth.uid)).data.stationCode);
     }
 
     function validProfile(profile) {
@@ -157,10 +158,11 @@ service cloud.firestore {
     function performanceReady(order) {
       return order.gltStatus == 'GOOD' || directCylinder(order);
     }
-    function validProduct(data) {
-      let id = data.get('productId', null);
-      return id == null ? !digitalRequired() :
-        text(id, 1, 120) && (!id.matches('^test-.*') || manualOrder(data.joNumber)) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data) &&
+    function validBoundProduct(data, id, family, direct) {
+      let product = get(/databases/$(database)/documents/catalogProducts/$(id)).data;
+      return matchesProduct(data, product) && product.compGroup == family &&
+        data.compatibilityRequired == true && (!direct || approvedRoom(id, 'TB-CYL')) &&
+        data.componentModel == product.get('modelName', data.componentName) &&
         (data.get('inspectionMode','') == 'manual' ||
           (publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance')));
     }
@@ -183,12 +185,11 @@ service cloud.firestore {
           (profile.stationCodes == ['GLT-PT'] && data.group == 'Power Train')))) &&
         (manual ? coreTrial() && !testOrder(id) : !('inspectionMode' in data) &&
           (!coreTrial() || productId != null || testOrder(id))) &&
-        (!direct || (manual && productId != null)) && validProduct(data) &&
-        (productId == null ? !('compatibilityRequired' in data) && !('componentModel' in data) &&
-          request.auth.token.aud != 'dynodyn-staging' :
-          (get(/databases/$(database)/documents/catalogProducts/$(productId)).data.compGroup == family &&
-            data.compatibilityRequired == true && (!direct || approvedRoom(productId, 'TB-CYL')) &&
-            data.componentModel == get(/databases/$(database)/documents/catalogProducts/$(productId)).data.get('modelName',data.componentName))) &&
+        (!direct || (manual && productId != null)) &&
+        (productId == null ? !digitalRequired() && !('compatibilityRequired' in data) &&
+          !('componentModel' in data) && request.auth.token.aud != 'dynodyn-staging' :
+          text(productId, 1, 120) && (!productId.matches('^test-.*') || manualOrder(data.joNumber)) &&
+          validBoundProduct(data, productId, family, direct)) &&
         (!('assemblyDate' in data) || (data.assemblyDate is timestamp && data.assemblyDate <= request.time)) &&
         data.keys().hasOnly([
           'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
