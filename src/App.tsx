@@ -68,9 +68,11 @@ function StaffSession({ restore, firebase: { auth, db } }: { restore:()=>void; f
   const [expiry, setExpiry] = useState(0);
   const snapshot=useRef<OfflineData|null>(null);
   const lease=useRef(0);
+  // A cached lease belongs to the exact server-confirmed staff grant, not only its UID.
+  const leaseAccess=useRef<typeof access>(null);
   const wallDeadline=useRef(0);
   const [,expire]=useState(0);
-  function invalidateSnapshot(){snapshot.current=null;lease.current=0;expire(n=>n+1);}
+  function invalidateSnapshot(){snapshot.current=null;lease.current=0;leaseAccess.current=null;wallDeadline.current=0;expire(n=>n+1);}
   const [pinRole, setPinRole] = useState('');
   const [pinUid, setPinUid] = useState('');
   const [pinWindow, setPinWindow] = useState('');
@@ -111,12 +113,16 @@ function StaffSession({ restore, firebase: { auth, db } }: { restore:()=>void; f
           return Math.min(900000,raw.expiresAt.toMillis()-Date.now());
         });
         if(disposed)return;
-        clearTimeout(deadline);lease.current=start+ttl;wallDeadline.current=wallStart+ttl;
-        deadline=setTimeout(()=>{snapshot.current=null;lease.current=0;expire(n=>n+1);},Math.max(0,lease.current-performance.now()));
+        clearTimeout(deadline);
+        if(ttl<=0 || start+ttl<=performance.now() || wallStart+ttl<=Date.now()){invalidateSnapshot();return;}
+        lease.current=start+ttl;wallDeadline.current=wallStart+ttl;leaseAccess.current=access;
+        deadline=setTimeout(invalidateSnapshot,Math.max(0,lease.current-performance.now()));
+        // Re-render readiness only after the current grant has been confirmed.
+        expire(n=>n+1);
       }catch(error){if(!disposed && !connectionFailure(error).retry){invalidateSnapshot();}}
     }
     void confirm();const interval=setInterval(()=>{if(navigator.onLine)void confirm();},300000);
-    return ()=>{disposed=true;clearInterval(interval);clearTimeout(deadline);lease.current=0;snapshot.current=null;};
+    return ()=>{disposed=true;clearInterval(interval);clearTimeout(deadline);lease.current=0;leaseAccess.current=null;wallDeadline.current=0;snapshot.current=null;};
   },[db,user,access,manual]);
   const [transportLost,setTransportLost]=useState(false);
   useEffect(()=>{
@@ -247,13 +253,15 @@ function StaffSession({ restore, firebase: { auth, db } }: { restore:()=>void; f
       <p>Checking your session…</p>}
   </AccessPage>;
   if (!user) return <StaffSignIn auth={auth} sessionError={sessionError} />;
-  const saved=snapshot.current;
-  if ((!online || transportLost) && saved?.uid===user.uid && access?.uid===user.uid) {
+  function offlineDeadline(saved:OfflineData|null){
+    if(!saved || !user || saved.uid!==user.uid || access?.uid!==user.uid || leaseAccess.current!==access) return 0;
     const until=Math.min(lease.current,manual ? saved.tick+expiry-saved.server-5000 : Infinity);
-    if (performance.now()<until && Date.now()<wallDeadline.current && (!manual || Date.now()<expiry)) {
-      return <Restricted data={saved} signOut={endSession} until={until} wallUntil={wallDeadline.current}
-        onLock={()=>{snapshot.current=null;lease.current=0;expire(n=>n+1);}}/>;
-    }
+    return performance.now()<until && Date.now()<wallDeadline.current && (!manual || Date.now()<expiry) ? until : 0;
+  }
+  const saved=snapshot.current;
+  const until=offlineDeadline(saved);
+  if ((!online || transportLost) && saved && until) {
+    return <Restricted data={saved} signOut={endSession} until={until} wallUntil={wallDeadline.current} onLock={invalidateSnapshot}/>;
   }
   if (manual && online && !access && accessError.startsWith('This account has no active staff profile') && !pinRole && !pinUid && manualStaging()) {
     return <StaffSignIn auth={auth} sessionError={sessionError} />;
@@ -277,7 +285,7 @@ function StaffSession({ restore, firebase: { auth, db } }: { restore:()=>void; f
       </AccessPage>
     );
   }
-  return <ServerClock key={access.uid} uid={access.uid}><Workspace onTransportLost={()=>setTransportLost(true)} readyOffline={()=>snapshot.current?.uid===access.uid && performance.now()<lease.current} snapshot={snapshot} key={access.uid + access.profile.role} manual={manual} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
+  return <ServerClock key={access.uid} uid={access.uid}><Workspace onTransportLost={()=>setTransportLost(true)} readyOffline={()=>offlineDeadline(snapshot.current)>0} snapshot={snapshot} key={access.uid + access.profile.role} manual={manual} uid={access.uid} profile={access.profile} onSignOut={endSession} sessionError={sessionError} onReconnect={reconnect} /></ServerClock>;
 }
 
 const feedNames: Record<Feed, string> = {
