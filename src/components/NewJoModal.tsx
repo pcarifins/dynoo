@@ -169,12 +169,12 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               <input className="block w-full rounded border p-2 mt-1" placeholder="Search HD785-7, TORQFLOW..." value={search} onChange={e=>{setSearch(e.target.value);setModel('');setProductId('');}}/>
             </label>
             <label className="block text-sm">Unit Model
-              <select className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>
+              <select aria-label="Unit Model" className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>
                 <option value="">Select unit model</option>{filteredModels.map(m=><option key={m}>{m}</option>)}
               </select>
             </label>
             <label className="block text-sm">Product Master
-              <select className="block w-full rounded border p-2" required disabled={!model} value={productId} onChange={e=>setProductId(e.target.value)}>
+              <select aria-label="Product Master" className="block w-full rounded border p-2" required disabled={!model} value={productId} onChange={e=>setProductId(e.target.value)}>
                 <option value="">Select component model</option>{catalog.filter(p=>p.unitModel===model&&(!search||(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase()))).map(p=><option key={p.id} value={p.id}>{p.component} · {p.id}</option>)}
               </select>
             </label>
