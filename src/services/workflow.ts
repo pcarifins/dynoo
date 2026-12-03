@@ -77,7 +77,12 @@ export function createWorkflow(db: Firestore, uid: string) {
     return station;
   }
 
-  async function requireRoom(tx:Transaction, productId:string, stationCode:string, knownProduct?:DocumentData) {
+  async function requireRoom(tx:Transaction, productId:string, stationCode:string, knownProduct?:DocumentData, directComponent?:string) {
+    // The only possible approved Cylinder room is TB-CYL. Avoid another read for
+    // standard cylinders; a nonstandard direct route still requires approval.
+    if(stationCode==='TB-CYL' && ((knownProduct?.compGroup==='Cylinder' &&
+      standardRoomCodes({active:knownProduct.active,compGroup:knownProduct.compGroup,unitModel:knownProduct.unitModel,component:knownProduct.component}).includes(stationCode)) ||
+      (directComponent && /CYLINDER|SUSPENSION/.test(directComponent))))return;
     const approval=(await tx.get(doc(db,'roomApprovals',productId))).data();
     if(approval){
       if(approval.productId===productId && Array.isArray(approval.stationCodes) && approval.stationCodes.includes(stationCode))return;
@@ -167,7 +172,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (order.activeTest) throw new Error('Testing has already started.');
       if(order.route==='Direct Cylinder' && input.stationCode!=='TB-CYL')throw new Error('Cylinder requires TB-CYL.');
       const station = await stationFor(tx, input.stationCode, order.route==='Direct Cylinder'?'Engine':order.group, 'Performance');
-      if(order.compatibilityRequired)await requireRoom(tx,order.productId,input.stationCode);
+      if(order.compatibilityRequired)await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       tx.update(orderRef(input.joId), {
         assignedStation: station.name, assignedStationCode: station.code,
         queueOrder: input.queueOrder, workflowVersion: input.workflowVersion + 1,
@@ -187,7 +192,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder') || order.assignedStationCode !== station.code)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }
-      if (!glt && order.compatibilityRequired) await requireRoom(tx,order.productId,input.stationCode);
+      if (!glt && order.compatibilityRequired) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       const sheet = order.productId && order.inspectionMode!=='manual'
         ? (await tx.get(doc(db, 'sheetBindings', bindingId(order.productId, input.testType)))).data()
         : undefined;
@@ -228,7 +233,7 @@ export function createWorkflow(db: Firestore, uid: string) {
           active.stationCode !== input.stationCode) {
         throw new Error('Start this test at your workstation before submitting its checksheet.');
       }
-      if (!glt && order.compatibilityRequired) await requireRoom(tx,order.productId,input.stationCode);
+      if (!glt && order.compatibilityRequired) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       let digitalParts = 0;
       if (order.productId && order.inspectionMode!=='manual') {
         if (!digital || digital.revisionId !== active.sheetRevisionId) throw new Error('Submit the approved revision pinned to this run.');

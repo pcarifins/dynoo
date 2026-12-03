@@ -27,7 +27,7 @@ async function actor(password = false) {
   const db = getFirestore(app);
   connectFirestoreEmulator(db, '127.0.0.1', 49111);
   apps.push({app,db});
-  const {user} = password ? await createUserWithEmailAndPassword(auth, 'acceptance@example.test',crypto.randomUUID()) : await signInAnonymously(auth);
+  const {user} = password ? await createUserWithEmailAndPassword(auth, crypto.randomUUID()+'@example.test',crypto.randomUUID()) : await signInAnonymously(auth);
   return {user,uid:user.uid, db, flow:createWorkflow(db,user.uid)};
 }
 async function write(path, fields) {
@@ -198,6 +198,18 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   assert.equal(done.status,'Done');
   assert.equal(done.gltAttempts,0);
   assert.equal(done.gltFinishDate,undefined);
+  // Verify a named multi-station staff account can receive actual-route JOs
+  // from a second authorized station without any browser registration.
+  const named=await actor(true);
+  await setDoc(doc(admin.db,'staff',named.uid),{active:true,displayName:'Named workshop operator',role:'operator',stationCodes:['GLT-E','GLT-PT','TB-CYL']});
+  const namedProduct=referenceProducts.find(p=>p.id==='pm-cylinder-hd7857-hoistcylinder');
+  await saveDraft(admin.db,'catalogProducts',namedProduct.id,namedProduct,0);
+  const namedInput={...direct,joNumber:'TEST-NAMED-CYL',productId:namedProduct.id,model:namedProduct.unitModel,componentName:namedProduct.component,receivingStationCode:'TB-CYL'};
+  await assert.rejects(named.flow.createJobOrder({...namedInput,receivingStationCode:'GLT-PT'}),/outside this receiving/);
+  await named.flow.createJobOrder(namedInput);
+  await named.flow.startTest({joId:namedInput.joNumber,stationCode:'TB-CYL',testType:'Performance',workflowVersion:0});
+  await named.flow.submitManual({joId:namedInput.joNumber,stationCode:'TB-CYL',testType:'Performance',workflowVersion:1,result:'GOOD',notes:'Named operator regression'});
+  assert.equal((await getDocFromServer(doc(named.db,'jobOrders',namedInput.joNumber))).data().status,'Done');
   await grant(operator,'operator',['D1'],Date.now()-60000); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
   await grant(operator,'operator',['D1']); await write('systemConfig/manualAccess',{enabled:{booleanValue:false}}); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
  } finally { await Promise.all(apps.map(async ({app,db})=>{await terminate(db);await deleteApp(app);})); }

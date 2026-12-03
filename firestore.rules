@@ -174,8 +174,18 @@ service cloud.firestore {
       let path = /databases/$(database)/documents/roomApprovals/$(productId);
       return exists(path) ? matchesRoomApproval(get(path).data, productId, code) : standardRoom(productId, product, code);
     }
+    // Cylinder approvals can only contain TB-CYL; standard cylinders therefore need
+    // no extra approval read. Nonstandard direct products still need an explicit approval.
+    function standardCylinder(component) {
+      return component.matches('.*(CYLINDER|SUSPENSION).*');
+    }
+    function explicitCylinderApproval(id) {
+      return matchesRoomApproval(get(/databases/$(database)/documents/roomApprovals/$(id)).data, id, 'TB-CYL');
+    }
     function compatibleRun(order, code) {
-      return (!directCylinder(order) || code == 'TB-CYL') &&
+      return directCylinder(order) ? code == 'TB-CYL' &&
+        (!order.get('compatibilityRequired', false) || standardCylinder(order.componentName) ||
+          explicitCylinderApproval(order.productId)) :
         (!order.get('compatibilityRequired', false) || allowedRoom(order.productId,
           get(/databases/$(database)/documents/catalogProducts/$(order.productId)).data, code));
     }
@@ -185,7 +195,7 @@ service cloud.firestore {
     function validBoundProduct(data, id, family, direct) {
       let product = get(/databases/$(database)/documents/catalogProducts/$(id)).data;
       return matchesProduct(data, product) && product.compGroup == family &&
-        data.compatibilityRequired == true && (!direct || allowedRoom(id, product, 'TB-CYL')) &&
+        data.compatibilityRequired == true && (!direct || standardCylinder(product.component) || explicitCylinderApproval(id)) &&
         data.componentModel == product.get('modelName', data.componentName) &&
         (data.get('inspectionMode','') == 'manual' ||
           (publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance')));

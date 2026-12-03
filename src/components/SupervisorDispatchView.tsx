@@ -35,8 +35,9 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
   const overrides=new Map((catalog.roomApprovals??[]).map(d=>[d.id,d]));
   const mapping:Record<string,{codes:string[];exception:boolean;engine:boolean}>=Object.fromEntries((catalog.catalogProducts??[]).map(p=>{
     const approved=overrides.get(p.id);
-    const codes:string[]=approved?(approved.productId===p.id && Array.isArray(approved.stationCodes)?approved.stationCodes:[]):
-      standardRoomCodes({active:p.active,compGroup:p.compGroup,unitModel:p.unitModel,component:p.component},byId.get(p.id+'--Performance'));
+    const standard=standardRoomCodes({active:p.active,compGroup:p.compGroup,unitModel:p.unitModel,component:p.component},byId.get(p.id+'--Performance'));
+    const codes:string[]=p.compGroup==='Cylinder'&&standard.includes('TB-CYL')?standard:
+      approved?(approved.productId===p.id && Array.isArray(approved.stationCodes)?approved.stationCodes:[]):standard;
     return [p.id,{codes,exception:!codes.length,engine:p.compGroup==='Engine'&&!approved}];
   }));
 
