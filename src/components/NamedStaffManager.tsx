@@ -5,6 +5,7 @@ import {collection,doc,onSnapshot,runTransaction,updateDoc,type DocumentData} fr
 import {getFirebase} from '../services/firebase';
 import {testingStations} from '../services/stationAccess';
 import {BulkStaffSetup} from './BulkStaffSetup';
+import {authLogin,normalizeUsername} from '../services/bulkStaff';
 import type {StaffRole} from '../types';
 
 export function NamedStaffManager(){
@@ -30,7 +31,7 @@ export function NamedStaffManager(){
         secondary=initializeApp(auth.app.options,'staff-provision-'+crypto.randomUUID());
         const temporary=initializeAuth(secondary,{persistence:inMemoryPersistence});
         if(auth.emulatorConfig)connectAuthEmulator(temporary,auth.emulatorConfig.protocol+'://'+auth.emulatorConfig.host+':'+auth.emulatorConfig.port);
-        uid=(await createUserWithEmailAndPassword(temporary,email.trim(),password)).user.uid;
+        uid=(await createUserWithEmailAndPassword(temporary,authLogin(normalizeUsername(email)),password)).user.uid;
       }
       if(uid===auth.currentUser?.uid)throw Error('Cannot replace your own administrator profile.');
       await runTransaction(db,async tx=>{
@@ -38,7 +39,7 @@ export function NamedStaffManager(){
         if((await tx.get(ref)).exists())throw Error('A staff profile already exists. It was not changed.');
         tx.set(ref,{active:true,displayName:name.trim(),role,stationCodes:role==='operator'?stations:[]});
       });
-      setMessage('Named staff account authorized. Sign in from any device with the staff email and password.');
+      setMessage('Named staff account authorized. Sign in from any device with the username and password.');
       setName('');setEmail('');setExistingUid('');setStations([]);
     }catch(cause){setError((cause instanceof Error?cause.message:String(cause))+(uid?' · Auth UID: '+uid+' (retain for recovery; no existing profile overwritten)':''));}
     finally{setPassword('');setBusy(false);if(secondary)await deleteApp(secondary);}
@@ -54,23 +55,24 @@ export function NamedStaffManager(){
     finally{setBusy(false);}
   }
   return <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-    <h2 className="text-lg font-bold text-slate-900">Provision named staff once</h2>
-    <p className="text-sm text-slate-600">No browser registration. Authorize the workstations this person may operate. Existing historical identities are preserved. Use an individual staff account, not a shared administrator.</p>
+    <h2 className="text-lg font-bold text-slate-900">Provision workstation / role account</h2>
+    <p className="text-sm text-slate-600">No browser registration. Use the standard workshop preset below for all station accounts. Existing administrator and historical identities are preserved. Shared station accounts identify the workstation, not individual people.</p>
+    <BulkStaffSetup disabled={busy} onBusyChange={setBulkBusy}/>
+    <details><summary className="cursor-pointer text-sm font-medium">Add individual account / recover Auth UID</summary>
     <form onSubmit={submit} className="space-y-3"><fieldset disabled={busy||bulkBusy} className="space-y-3">
-      <label className="block text-sm">Display name<input className="block w-full rounded border p-2" value={name} required maxLength={120} onChange={e=>setName(e.target.value)}/></label>
+      <label className="block text-sm">Account label<input className="block w-full rounded border p-2" value={name} required maxLength={120} onChange={e=>setName(e.target.value)}/></label>
       <label className="block text-sm">Existing Auth UID (optional, for recovery)<input className="block w-full rounded border p-2" value={existingUid} onChange={e=>setExistingUid(e.target.value)}/></label>
-      {!existingUid.trim()&&<div className="grid sm:grid-cols-2 gap-2"><label className="block text-sm">Staff email<input type="email" required className="block w-full rounded border p-2" value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm">Initial password<input type="password" autoComplete="new-password" required minLength={8} className="block w-full rounded border p-2" value={password} onChange={e=>setPassword(e.target.value)}/></label></div>}
+      {!existingUid.trim()&&<div className="grid sm:grid-cols-2 gap-2"><label className="block text-sm">Username<input type="text" autoCapitalize="none" spellCheck={false} required className="block w-full rounded border p-2" value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm">Initial password<input type="password" autoComplete="new-password" required minLength={8} className="block w-full rounded border p-2" value={password} onChange={e=>setPassword(e.target.value)}/></label></div>}
       <label className="block text-sm">Role<select className="block w-full rounded border p-2" value={role} onChange={e=>setRole(e.target.value as StaffRole)}>
         {['operator','supervisor','qaMaster','monitoring'].map(r=><option key={r}>{r}</option>)}
       </select></label>
       {role==='operator'&&<fieldset className="grid grid-cols-2 sm:grid-cols-5 gap-2"><legend>Authorized workstations</legend>
         {testingStations.map(code=><label key={code} className="rounded border bg-white p-2 text-sm"><input type="checkbox" checked={stations.includes(code)} onChange={e=>setStations(old=>e.target.checked?[...old,code]:old.filter(s=>s!==code))}/> {code}</label>)}
       </fieldset>}
-      <button disabled={busy} className="rounded-lg bg-slate-900 text-white px-4 py-2 disabled:opacity-50">{busy?'Provisioning…':'Create named staff access'}</button>
-    </fieldset></form>
-    <BulkStaffSetup disabled={busy} onBusyChange={setBulkBusy}/>
+      <button disabled={busy} className="rounded-lg bg-slate-900 text-white px-4 py-2 disabled:opacity-50">{busy?'Provisioning…':'Create account'}</button>
+    </fieldset></form></details>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{message&&<p role="status" className="text-sm text-emerald-700">{message}</p>}
-    <h3 className="font-semibold pt-3 border-t">Named staff</h3>
+    <h3 className="font-semibold pt-3 border-t">Workstation and role accounts</h3>
     {rows.map(row=><div key={row.uid} className="flex flex-wrap items-center gap-2 rounded-lg bg-white border p-3 text-sm"><div className="flex-1"><b>{row.displayName}</b><p>{row.role} · {row.active?'Active':'Inactive'}</p><p>{Array.isArray(row.stationCodes)?row.stationCodes.join(', '):''}</p></div>{row.role!=='admin'&&<button className="rounded border px-3 py-1" disabled={busy||bulkBusy} onClick={()=>void toggle(row)}>{row.active?'Deactivate':'Restore'}</button>}</div>)}
   </section>;
 }

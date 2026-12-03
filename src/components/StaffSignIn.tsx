@@ -3,6 +3,7 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import { initializeAuth, inMemoryPersistence, updateCurrentUser, connectAuthEmulator, browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, sendPasswordResetEmail, type Auth } from 'firebase/auth';
 import { manualStaging } from '../services/deployment';
 import { connectionDeadline } from '../services/connection';
+import {authLogin,usernameDomain} from '../services/bulkStaff';
 
 export function AccessPage({ children }: { children: ReactNode }) {
   return (
@@ -61,7 +62,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
     setSubmitting(true);
     try {
       await setPersistence(auth, remember?browserLocalPersistence:browserSessionPersistence);
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(auth, authLogin(email), password);
     } catch (cause) {
       const code = (cause as { code?: string }).code;
       setError(code === 'auth/network-request-failed'
@@ -72,7 +73,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
             ? 'Email/password sign-in is disabled in this Firebase project.'
             : code === 'auth/invalid-api-key'
               ? 'Firebase rejected the configured API key. Contact your administrator.'
-              : 'Sign-in failed. Check your staff email and password.');
+              : 'Sign-in failed. Check your username and password.');
     } finally {
       setSubmitting(false);
     }
@@ -101,12 +102,12 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
       </form>}
       {auth.currentUser?.isAnonymous && <button onClick={()=>auth.signOut()}>Sign out</button>}
       {!renewRole && manualStaging() && <button disabled={submitting} onClick={()=>{setNamed(!named);setError('');setPin('');}}>
-        {named?'Legacy workshop PIN sign-in':'Staff email/password sign-in'}</button>}
+        {named?'Legacy workshop PIN sign-in':'Username/password sign-in'}</button>}
       {named && <><h2 className="text-base font-semibold">Staff sign-in</h2>
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-sm font-medium">
-          Staff email
-          <input className="mt-1 block w-full rounded-lg border border-slate-300 p-2" type="email"
+          Username or existing email
+          <input className="mt-1 block w-full rounded-lg border border-slate-300 p-2" type="text" autoCapitalize="none" spellCheck={false} placeholder="opt-glt-eng"
             autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
         </label>
         <label className="block text-sm font-medium">
@@ -124,6 +125,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
         </button>
         <button type="button" disabled={submitting||!email.trim()} className="block text-sm underline text-slate-600" onClick={async()=>{
           setSubmitting(true);setError('');setResetMessage('');
+          if(!email.includes('@')||email.toLowerCase().trim().endsWith('@'+usernameDomain)){setResetMessage('Workshop usernames have no email inbox. Contact the administrator for access recovery.');setSubmitting(false);return;}
           try{await sendPasswordResetEmail(auth,email.trim());setResetMessage('If the address belongs to an account, check your inbox for password reset instructions.');}
           catch(cause){const code=(cause as {code?:string}).code;setResetMessage(code==='auth/user-not-found'?'If the address belongs to an account, check your inbox for password reset instructions.':'Password reset could not be requested. Check your email address and connection or contact your administrator.');}
           finally{setSubmitting(false);}

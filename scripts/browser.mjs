@@ -91,7 +91,7 @@ async function provision(role, stationCodes = []) {
 
 async function login(page, email) {
   await page.getByRole('heading', { name: 'Staff sign-in' }).waitFor();
-  await page.getByLabel('Staff email').fill(email);
+  await page.getByLabel('Username or existing email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
@@ -180,6 +180,22 @@ try {
   await adminPage.getByRole('button', {name: /ENGINE ASSY HD785-7/}).first().waitFor();
   await adminPage.getByRole('button', { name: 'Staff and User Management' }).click();
   await adminPage.getByRole('link', { name: 'Open Firebase Authentication users' }).waitFor();
+  await adminPage.getByRole('button',{name:'Load standard workshop accounts (13)'}).click();
+  await adminPage.getByText('13 valid rows · Review before creating').waitFor();
+  await adminPage.getByLabel('Paste staff roster').fill('OPT GLT Eng\topt-glt-eng\toperator\tGLT-E');
+  await adminPage.getByRole('button',{name:'Validate roster',exact:true}).click();
+  adminPage.once('dialog',d=>d.accept());
+  await adminPage.getByRole('button',{name:'Create 1 staff accounts',exact:true}).click();
+  await adminPage.getByText('1 created · 0 failed',{exact:true}).waitFor();
+  await adminPage.getByRole('button',{name:'Show initial password',exact:true}).click();
+  const stationPassword=await adminPage.locator('code.select-all').textContent();
+  assert.ok(stationPassword?.length===16);
+  const {page:stationUser}=await pageAt(browserOrigin);
+  await stationUser.getByLabel('Username or existing email').fill('opt-glt-eng');
+  await stationUser.getByLabel('Password',{exact:true}).fill(stationPassword);
+  await stationUser.getByRole('button',{name:'Sign in',exact:true}).click();
+  await stationUser.getByText('Connected · synced',{exact:true}).waitFor();
+  console.log('PASS workstation preset, bulk username provisioning and username sign-in from another device');
   console.log('PASS Admin Center shows imported products and console staff management');
   const { page: operatorPage, context: operatorContext } = await pageAt(browserOrigin);
   await login(operatorPage, operator.email);
