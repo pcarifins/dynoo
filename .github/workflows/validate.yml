@@ -38,5 +38,5 @@ jobs:
           java-version: '21'
       - run: bun install --frozen-lockfile
       - run: bun run test:emulator
-      - run: npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec --project dynodyn-staging --only auth,firestore "node --test scripts/pin.test.mjs"
+      - run: npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec --project dynodyn-staging --only auth,firestore "node --import tsx --test --test-force-exit scripts/manual-session.test.mjs && node --test scripts/pin.test.mjs"
         if: always() && !cancelled()
