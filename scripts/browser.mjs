@@ -230,6 +230,7 @@ try {
     body:JSON.stringify({fields:{productId:{stringValue:'pm-engine-hd7857-engineassy'},stationCodes:{arrayValue:{values:[{stringValue:'D1'}]}}}})});
   assert.ok(approvalResponse.ok);
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
+  await stationSelect.locator('option[value="D1"]').waitFor({state:'attached'});
   await stationSelect.selectOption('D1');
   await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();
   await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();

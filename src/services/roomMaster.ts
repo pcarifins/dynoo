@@ -26,8 +26,16 @@ export function compatibilityReference(product:Product){
   if(product.compGroup==='Engine')issues.push('Individual Dyno model capability requires confirmation.');
   if(product.unitModel==='WA600-3'&&product.component==='TORQUE CONVERTER')issues.push('WA600-3 torque converter room exception.');
   if(product.unitModel==='HD785-7'&&/^AXLE ASSY FRONT (LEFT|RIGHT)$/.test(product.component))issues.push('Front axle appears in both PT-PPM and Cylinder references.');
-  if(product.compGroup==='Cylinder')issues.push('Direct routing requires explicit TB-CYL approval.');
+  if(product.compGroup==='Cylinder' && issues.length===0)issues.push('Standard direct route: TB-CYL.');
   return {rooms,issues};
+}
+// Standard routing is based on the imported Performance relationship; explicit exceptions override it.
+export function standardRoomCodes(product:Pick<Product,'unitModel'|'component'|'compGroup'|'active'>, relation?:{compatibleLineIds?:unknown}):string[]{
+  if(!product.active || (product.unitModel==='WA600-3' && product.component==='TORQUE CONVERTER') ||
+    (product.unitModel==='HD785-7' && /^AXLE ASSY FRONT (LEFT|RIGHT)$/.test(product.component)))return [];
+  if(product.compGroup==='Cylinder')return /CYLINDER|SUSPENSION/.test(product.component)?['TB-CYL']:[];
+  const allowed=product.compGroup==='Engine'?['D1','D2','D3']:product.compGroup==='PT-PPM'?['TB1','TB2','TB3','MB']:[];
+  return Array.isArray(relation?.compatibleLineIds)?[...new Set(relation.compatibleLineIds.map(id=>lines[String(id)]).filter(code=>allowed.includes(code)))]:[];
 }
 export const compatibilityDraftKind='ROOM_COMPATIBILITY_DRAFT';
 export const compatibilityDraftId=(id:string)=>'compat-'+id;

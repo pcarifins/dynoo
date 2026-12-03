@@ -65,7 +65,6 @@ try {
   const page=await context.newPage();
   await write('systemConfig/manualAccess',{enabled:{booleanValue:true}});
   await page.goto(browserOrigin);
-  await page.getByRole('button',{name:'Administrator email/password sign-in'}).click();
   await page.getByRole('button',{name:'Request staging device access'}).click();
   const uid=await page.locator('code').innerText();
   assert.equal(await page.getByRole('button',{name:'JO Pipeline'}).count(),0);
@@ -119,6 +118,7 @@ try {
     const response=await harness.invoke(route.request().postDataJSON());
     await route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
   });
+  await page.getByRole('button',{name:'Legacy workshop PIN sign-in'}).click();
   await page.getByRole('button',{name:'monitoring',exact:true}).click();
   await page.getByLabel('Role PIN').fill(harness.env.PIN_MONITORING);
   await page.getByRole('button',{name:'Enter Workspace'}).click();

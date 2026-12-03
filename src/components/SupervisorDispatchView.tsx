@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useEffect,useState } from 'react';
+import { getFirebase } from '../services/firebase';
+import {collection,onSnapshot,type DocumentData} from 'firebase/firestore';
+import {standardRoomCodes} from '../services/roomMaster';
 import { Calendar, Clock, Plus, SlidersHorizontal } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import { allocateWorkstation } from '../services/db';
@@ -16,9 +19,31 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [pendingOrder, setPendingOrder] = useState('');
   const [error, setError] = useState('');
+  const [catalog,setCatalog]=useState<Record<string,DocumentData[]>>({});
+  useEffect(()=>{
+    const {db}=getFirebase();
+    return (()=>{
+      const stops=['catalogProducts','catalogRelationships','roomApprovals'].map(name=>
+        onSnapshot(collection(db,name),{includeMetadataChanges:true},snap=>{
+          if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)setCatalog(prev=>({...prev,[name]:snap.docs.map(d=>({...d.data(),id:d.id}))}));
+        },cause=>setError(String(cause.message??cause))));
+      return()=>stops.forEach(stop=>stop());
+    })();
+  },[]);
+  const mappingReady=['catalogProducts','catalogRelationships','roomApprovals'].every(key=>catalog[key]);
+  const byId=new Map((catalog.catalogRelationships??[]).map(r=>[r.id,r]));
+  const overrides=new Map((catalog.roomApprovals??[]).map(d=>[d.id,d]));
+  const mapping:Record<string,{codes:string[];exception:boolean;engine:boolean}>=Object.fromEntries((catalog.catalogProducts??[]).map(p=>{
+    const approved=overrides.get(p.id);
+    const codes:string[]=approved?(approved.productId===p.id && Array.isArray(approved.stationCodes)?approved.stationCodes:[]):
+      standardRoomCodes({active:p.active,compGroup:p.compGroup,unitModel:p.unitModel,component:p.component},byId.get(p.id+'--Performance'));
+    return [p.id,{codes,exception:!codes.length,engine:p.compGroup==='Engine'&&!approved}];
+  }));
 
   async function handleAllocation(job: JobOrder, stationCode: string) {
     setError('');
+    if(job.productId && mapping[job.productId]?.engine &&
+      !window.confirm('Confirm the actual dyno capacity, fixture and model capability for this job before assignment.'))return;
     setPendingOrder(job.id);
     try {
       await allocateWorkstation({
@@ -64,15 +89,18 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {!readyOrders.length && <p className="text-sm text-slate-600">No matching job orders are awaiting performance testing.</p>}
           {readyOrders.map((job) => {
+            const policy=job.productId&&job.compatibilityRequired?mapping[job.productId]:undefined;
             const stations = workstations.filter((station) => station.status !== 'Maintenance' &&
               ['Engine Dynamometer Bays', 'Power Train & Bench Stations'].includes(station.category) &&
-              (job.route==='Direct Cylinder' ? station.code==='TB-CYL' : station.compatibleGroups.includes(job.group)));
+              (job.route==='Direct Cylinder' ? station.code==='TB-CYL' : station.compatibleGroups.includes(job.group)) &&
+              (!job.compatibilityRequired || (mappingReady && !!policy?.codes.includes(station.code))));
             const choice = selections[job.id] ?? job.assignedStationCode ?? '';
             return (
               <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
                 <div>
                   <p className="font-semibold">{job.joNumber} · {job.componentName}</p>
                   <p className="text-slate-600">{job.assignedStation || 'Unassigned'}</p>
+                  {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}
                 </div>
                 <div className="flex items-center gap-2">
                   <select aria-label={`Workstation for ${job.joNumber}`} className="rounded-md border border-slate-300 p-2" value={choice}
@@ -81,7 +109,7 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
                     {stations.map((station) => <option key={station.id} value={station.code}>{station.name}</option>)}
                   </select>
                   <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-50"
-                    disabled={!!pendingOrder || !stations.some((station) => station.code === choice) || choice === job.assignedStationCode}
+                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || choice === job.assignedStationCode}
                     onClick={() => handleAllocation(job, choice)}>
                     {pendingOrder === job.id ? 'Saving…' : 'Assign'}
                   </button>

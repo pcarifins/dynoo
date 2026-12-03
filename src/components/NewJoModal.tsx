@@ -9,6 +9,7 @@ import { createJobOrder } from '../services/db';
 
 interface NewJoModalProps {
   direct?: boolean;
+  receivingStationCode?: string;
   fixedGroup: 'Engine' | 'Power Train';
 
   isOpen: boolean;
@@ -16,7 +17,7 @@ interface NewJoModalProps {
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
-  isOpen, fixedGroup, direct=false,
+  isOpen, fixedGroup, direct=false, receivingStationCode,
   onClose,
 }) => {
   const [assemblyDate,setAssemblyDate]=useState('');
@@ -35,6 +36,8 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [ready, setReady] = useState(false);
   const [productId, setProductId] = useState('');
   const [assembler, setAssembler] = useState('');
+  const [customers,setCustomers]=useState<{id:string;name:string}[]>([]);
+  const [customer,setCustomer]=useState('');
   const product = catalog.find((entry) => entry.id === productId && entry.unitModel===model);
   const models=[...new Set(catalog.map(p=>p.unitModel))].sort();
   const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
@@ -45,10 +48,11 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     setReady(false); setErrorMsg(''); setProductId(''); setModel(''); setSearch('');
     const { db } = getFirebase();
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
-      getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
+      getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial')),listCatalog(db,'catalogCustomers')]).then(([products, staff, config, trial, customerRows]) => {
       if (!alive) return;
       setCatalog(receivingProducts(products as Product[],fixedGroup,false,direct));
       setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
+      setCustomers(customerRows.filter(entry=>entry.active && typeof entry.name==='string') as {id:string;name:string}[]);
       setCore(trial.data()?.enabled === true);
       setCatalogRequired(trial.data()?.enabled !== true && config.data()?.enabled === true);
       setReady(true);
@@ -80,6 +84,8 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       await createJobOrder({
         joNumber: joNumber.trim(),
         expectedManual: core,
+        receivingStationCode,
+        customer,
         productId: product.id,
         assemblyDate,
         group: fixedGroup,
@@ -91,7 +97,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       });
 
       setJoNumber('');
-      setSerialNumber('');
+      setSerialNumber('');setAssembler('');setCustomer('');
       onClose();
     } catch (err: any) {
       console.error('Error in JO registration:', err);
@@ -148,6 +154,12 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                 {assemblers.map((entry) => <option key={entry.id}>{entry.name}</option>)}
               </select>
             </label>
+            <label className="block text-sm">Customer
+              <select className="block w-full rounded border p-2" value={customer} onChange={e=>setCustomer(e.target.value)}>
+                <option value="">Select customer</option>{customers.map(entry=><option key={entry.id}>{entry.name}</option>)}
+              </select>
+              {!customers.length && <span className="text-xs text-slate-500">Customer Master is empty; optional during trial.</span>}
+            </label>
             <div>
               <label className="block text-xs font-bold text-slate-900 mb-1">
                 Job Order (JO) Number *
@@ -165,7 +177,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               </span>
             </div>
 
-            <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{fixedGroup==='Engine'?'Engine':'PT-PPM'} · registered GLT gate</p></div>
+            <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{direct?'Cylinder · Direct Performance':fixedGroup==='Engine'?'Engine · GLT-E':'PT-PPM · GLT-PT'}</p></div>
           </div>
           <div className="rounded-lg border border-slate-200 p-3 space-y-3">
             <label className="block text-xs font-bold">Search component / model
@@ -187,9 +199,9 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             {ready&&!catalog.length&&<p className="text-sm text-amber-700">No active eligible product master records. Ask QA Master to review the catalog.</p>}
             {product&&reference&&<div className="rounded bg-slate-50 p-2 text-xs space-y-1">
               <p className="font-semibold">{product.unitModel} · {product.component}</p>
-              <p>Reference rooms (not authorization): {reference.rooms.join(', ')||'Not mapped'}</p>
+              <p>Standard routing reference (exceptions require review): {reference.rooms.join(', ')||'Not mapped'}</p>
               {reference.issues.map(issue=><p key={issue} className="text-amber-700">{issue}</p>)}
-              <p>{core?'Manual trial: component/model recorded; product binding and compatibility enforcement deferred.': 'Published checksheets remain required by existing workflow.'}</p>
+              <p>{core?'Manual trial: product identity and workstation compatibility enforced; official manual checksheet retained.': 'Published checksheets remain required by existing workflow.'}</p>
               {product.source==='reference'&&<p>Bundled reference only · not an imported or approved live record.</p>}
             </div>}
           </div>

@@ -6,9 +6,9 @@ import { connectionDeadline } from '../services/connection';
 
 export function AccessPage({ children }: { children: ReactNode }) {
   return (
-    <main className="min-h-screen grid place-items-center bg-slate-50 p-4 text-slate-900">
+    <main className="min-h-screen grid place-items-center bg-[#102b49] p-4 text-slate-900">
       <section className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-7 shadow-sm space-y-4">
-        <h1 className="text-2xl font-extrabold">DynoDyn</h1>
+        <div className="border-b border-slate-200 pb-4"><p className="text-xs font-bold tracking-widest text-slate-500 uppercase">QA · Workshop control</p><h1 className="text-3xl font-extrabold text-[#102b49]">DynoDyn <span className="text-amber-600">V2.1</span></h1><p className="text-sm text-slate-600">Quality inspection and testing workspace</p></div>
         {children}
       </section>
     </main>
@@ -18,7 +18,8 @@ export function AccessPage({ children }: { children: ReactNode }) {
 export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; sessionError: string; renewRole?: string }) {
   const [role, setRole] = useState(renewRole || 'operator');
   const [pin, setPin] = useState('');
-  const [named, setNamed] = useState(!manualStaging());
+  const [named, setNamed] = useState(!renewRole && !auth.currentUser?.isAnonymous);
+  const [remember,setRemember]=useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,7 +59,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
     setSlow(false);
     setSubmitting(true);
     try {
-      await setPersistence(auth, browserSessionPersistence);
+      await setPersistence(auth, remember?browserLocalPersistence:browserSessionPersistence);
       await signInWithEmailAndPassword(auth, email.trim(), password);
     } catch (cause) {
       const code = (cause as { code?: string }).code;
@@ -99,7 +100,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
       </form>}
       {auth.currentUser?.isAnonymous && <button onClick={()=>auth.signOut()}>Sign out</button>}
       {!renewRole && manualStaging() && <button disabled={submitting} onClick={()=>{setNamed(!named);setError('');setPin('');}}>
-        {named?'Workshop PIN sign-in':'Administrator email/password sign-in'}</button>}
+        {named?'Legacy workshop PIN sign-in':'Staff email/password sign-in'}</button>}
       {named && <><h2 className="text-base font-semibold">Staff sign-in</h2>
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-sm font-medium">
@@ -112,6 +113,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
           <input className="mt-1 block w-full rounded-lg border border-slate-300 p-2" type="password"
             autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
         </label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> Keep me signed in on this trusted device</label>
         {submitting && slow && <p role="alert" className="text-sm text-amber-900">Firebase Authentication is taking longer than expected. Check the network.
           <button type="button" className="ml-2 underline" onClick={() => window.location.reload()}>Reload sign-in</button>
         </p>}

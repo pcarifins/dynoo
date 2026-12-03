@@ -1,6 +1,6 @@
 import { collection, doc, getDocsFromServer, runTransaction, serverTimestamp, type Firestore } from 'firebase/firestore';
 
-export const catalogCollections = ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'] as const;
+export const catalogCollections = ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'] as const;
 export type CatalogCollection = typeof catalogCollections[number];
 export type Draft = Record<string, unknown>;
 

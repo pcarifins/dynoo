@@ -172,8 +172,7 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await saveDraft(admin.db,'catalogProducts',product.id,product,0);
   const direct={group:product.group,joNumber:'TEST-CYL-001',model:product.unitModel,componentName:product.component,
     productId:product.id,expectedManual:true,assemblyDate:'2020-01-01',serialNumber:'',priority:'Normal'};
-  await assert.rejects(cylinder.flow.createJobOrder(direct),/approved workstation/);
-  await approve(product.id,'TB-CYL');
+  // A normal Hoist Cylinder must receive and finish with no per-product approval.
   await assert.rejects(gpt.flow.createJobOrder(direct),/outside this receiving/);
   const id=await cylinder.flow.createJobOrder(direct);
   const ref=doc(cylinder.db,'jobOrders',id);

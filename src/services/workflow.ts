@@ -1,4 +1,5 @@
 import { receivingGroup, testingStations } from './stationAccess';
+import { standardRoomCodes } from './roomMaster';
 import { bindingId, evaluateSheet, type Sheet } from './checksheets';
 import { collection, doc, runTransaction, serverTimestamp, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
 import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../data/initialTemplates';
@@ -11,12 +12,15 @@ export function readStaffProfile(data?: DocumentData): StaffProfile | null {
       !Array.isArray(data.stationCodes) || !data.stationCodes.every((code) => typeof code === 'string')) {
     return null;
   }
-  if (data.role === 'operator' && (data.stationCodes.length !== 1 || !testingStations.includes(data.stationCodes[0]))) return null;
+  if (data.role === 'operator' && (!data.stationCodes.length || data.stationCodes.length>10 ||
+      (data.manualOnly===true && data.stationCodes.length!==1) ||
+      !data.stationCodes.every((code:string)=>testingStations.includes(code)))) return null;
   return { active: true, role: data.role, displayName: data.displayName, stationCodes: data.stationCodes };
 }
 
 interface NewOrder {
   expectedManual?: boolean;
+  receivingStationCode?: string;
   productId?: string;
   assemblyDate?: string;
   joNumber: string;
@@ -73,12 +77,16 @@ export function createWorkflow(db: Firestore, uid: string) {
     return station;
   }
 
-  async function requireRoom(tx:Transaction, productId:string, stationCode?:string) {
+  async function requireRoom(tx:Transaction, productId:string, stationCode:string, knownProduct?:DocumentData) {
     const approval=(await tx.get(doc(db,'roomApprovals',productId))).data();
-    if(!Array.isArray(approval?.stationCodes) || !approval.stationCodes.length ||
-        (stationCode && !approval.stationCodes.includes(stationCode))) {
-      throw new Error('This product requires an approved workstation in Room Master.');
+    if(approval){
+      if(approval.productId===productId && Array.isArray(approval.stationCodes) && approval.stationCodes.includes(stationCode))return;
+    }else{
+      const product=knownProduct ?? (await tx.get(doc(db,'catalogProducts',productId))).data();
+      const relation=product?.compGroup==='Cylinder'?undefined:(await tx.get(doc(db,'catalogRelationships',productId+'--Performance'))).data();
+      if(product && standardRoomCodes({active:product.active,compGroup:product.compGroup,unitModel:product.unitModel,component:product.component},relation).includes(stationCode))return;
     }
+    throw new Error('This product is outside the standard workstation mapping or needs an exception approval in Room Master.');
   }
 
   async function createJobOrder(input: NewOrder) {
@@ -90,7 +98,8 @@ export function createWorkflow(db: Firestore, uid: string) {
 
     await runTransaction(db, async (tx) => {
       const receiver = await authorized(tx, ['operator']);
-      if (receivingGroup(receiver.stationCodes) !== input.group) {
+      const receiverStation=input.receivingStationCode ?? (receiver.stationCodes.length===1?receiver.stationCodes[0]:'');
+      if (!receiver.stationCodes.includes(receiverStation) || receivingGroup([receiverStation]) !== input.group) {
         throw new Error('Receive JO at the GLT station for this component group.');
       }
       const ref = orderRef(id);
@@ -101,7 +110,7 @@ export function createWorkflow(db: Firestore, uid: string) {
         throw new Error('The trial configuration changed. Reopen JO receiving.');
       }
       if (!manual && !input.serialNumber.trim()) throw new Error('Serial number required.');
-      const direct=receiver.stationCodes[0]==='TB-CYL';
+      const direct=receiverStation==='TB-CYL';
       const governed=!!input.productId;
       const assembly = input.assemblyDate ? new Date(input.assemblyDate+'T00:00:00+08:00') : undefined;
       if(assembly && (!Number.isFinite(assembly.getTime()) || new Date(assembly.getTime()+28800000).toISOString().slice(0,10)!==input.assemblyDate || assembly.getTime()>Date.now())) {
@@ -117,7 +126,7 @@ export function createWorkflow(db: Firestore, uid: string) {
         const family=direct?'Cylinder':input.group==='Engine'?'Engine':'PT-PPM';
         if(product.compGroup!==family)throw new Error('Product is outside this receiving station route.');
         if(governed){
-          if(direct)await requireRoom(tx,input.productId,'TB-CYL');
+          if(direct)await requireRoom(tx,input.productId,'TB-CYL',product);
           componentModel=product.modelName ?? product.component;
           if(direct)assignedStation=(await stationFor(tx,'TB-CYL','Engine','Performance')).name;
         }

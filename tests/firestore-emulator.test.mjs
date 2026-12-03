@@ -136,11 +136,23 @@ test('password Auth distinguishes staff from unprovisioned, inactive, anonymous 
   await denied(getDocsFromServer(collection(secondSession.db, 'jobOrders')));
 }, 15000);
 
-test('staff profiles can only be provisioned by a trusted console operator', async () => {
+test('only the trusted administrator can provision scoped named staff without device registration', async () => {
   await denied(setDoc(doc(unprovisioned.db, 'staff', unprovisioned.uid), { role: 'admin', active: true }));
   await denied(updateDoc(doc(operator.db, 'staff', operator.uid), { role: 'admin' }));
   await denied(updateDoc(doc(admin.db, 'staff', operator.uid), { role: 'supervisor' }));
-  await denied(getDocsFromServer(collection(admin.db, 'staff')));
+  assert.ok((await getDocsFromServer(collection(admin.db, 'staff'))).size>0);
+  const named=await client('new-named-staff');
+  const profile={active:true,displayName:'New named staff',role:'operator',stationCodes:['GLT-E','D1','TB-CYL']};
+  await denied(setDoc(doc(named.db,'staff',named.uid),profile));
+  await denied(setDoc(doc(admin.db,'staff',named.uid),{...profile,role:'admin'}));
+  await setDoc(doc(admin.db,'staff',named.uid),profile);
+  assert.deepEqual((await read(named.db,'staff',named.uid)).stationCodes,profile.stationCodes);
+  await getDocsFromServer(collection(named.db,'workstations'));
+  await denied(updateDoc(doc(named.db,'staff',named.uid),{stationCodes:['GLT-E','GLT-PT']}));
+  await denied(updateDoc(doc(admin.db,'staff',admin.uid),{active:false}));
+  const second=await client('visitor-named-second');
+  await signInWithEmailAndPassword(second.auth,named.email,password);
+  await getDocsFromServer(collection(second.db,'workstations'));
 });
 
 test('master initialization is authorized, idempotent, and creates no operational records', async () => {

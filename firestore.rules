@@ -28,9 +28,12 @@ service cloud.firestore {
     }
 
     function operatorStation(profile) {
-      return profile.stationCodes.size() == 1 && testingStation(profile.stationCodes[0]) &&
-        (!profile.get('pinIssued', false) || profile.stationCodes[0] ==
-          get(/databases/$(database)/documents/operatorDevices/$(request.auth.uid)).data.stationCode);
+      return profile.get('manualOnly', false) == true
+        ? profile.stationCodes.size() == 1 && testingStation(profile.stationCodes[0]) &&
+          (!profile.get('pinIssued', false) || profile.stationCodes[0] ==
+            get(/databases/$(database)/documents/operatorDevices/$(request.auth.uid)).data.stationCode)
+        : profile.stationCodes.size() > 0 && profile.stationCodes.size() <= 10 &&
+          profile.stationCodes.hasOnly(['GLT-E','GLT-PT','D1','D2','D3','TB-CYL','MB','TB1','TB2','TB3']);
     }
 
     function validProfile(profile) {
@@ -41,7 +44,7 @@ service cloud.firestore {
           profile.expiresAt is timestamp && profile.expiresAt > request.time &&
           get(/databases/$(database)/documents/systemConfig/manualAccess).data.enabled == true
         : !stagingDevice()) && profile.active == true && (profile.role in ['operator', 'supervisor', 'qaMaster', 'admin'] ||
-          (profile.role == 'monitoring' && stagingDevice() && profile.get('pinIssued',false))) &&
+          (profile.role == 'monitoring' && (!stagingDevice() || profile.get('pinIssued',false)))) &&
         (profile.get('uatOnly', false) != true || (profile.role in ['operator', 'supervisor'] && profile.uatExpiresAt > request.time)) &&
         text(profile.displayName, 1, 120) && profile.stationCodes is list &&
         (profile.role != 'operator' || operatorStation(profile));
@@ -146,14 +149,33 @@ service cloud.firestore {
     function directCylinder(data) {
       return data.get('route','') == 'Direct Cylinder' && data.gltStatus == 'Not Applicable';
     }
-    function approvedRoom(productId, code) {
-      let approval=get(/databases/$(database)/documents/roomApprovals/$(productId)).data;
-      return approval.productId == productId && approval.stationCodes.size() > 0 &&
-        (code == '' || code in approval.stationCodes);
+    function roomException(product) {
+      return (product.unitModel == 'WA600-3' && product.component == 'TORQUE CONVERTER') ||
+        (product.unitModel == 'HD785-7' && product.component in ['AXLE ASSY FRONT LEFT','AXLE ASSY FRONT RIGHT']);
+    }
+    function lineFor(code) {
+      return code == 'D1' ? 'dyno-1' : code == 'D2' ? 'dyno-2' : code == 'D3' ? 'dyno-3' :
+        code == 'TB1' ? 'tb-1' : code == 'TB2' ? 'tb-2' : code == 'TB3' ? 'tb-3' :
+        code == 'MB' ? 'mobile-tb' : code == 'TB-CYL' ? 'tb-4-cyl' : '';
+    }
+    function standardRoom(productId, product, code) {
+      let relationId = productId + '--Performance';
+      return product.active == true && !roomException(product) &&
+        (product.compGroup == 'Cylinder'
+          ? code == 'TB-CYL' && product.component.matches('.*(CYLINDER|SUSPENSION).*')
+          : (product.compGroup == 'Engine' ? code in ['D1','D2','D3'] :
+            product.compGroup == 'PT-PPM' && code in ['TB1','TB2','TB3','MB']) &&
+            lineFor(code) in get(/databases/$(database)/documents/catalogRelationships/$(relationId)).data.compatibleLineIds);
+    }
+    function allowedRoom(productId, product, code) {
+      let path = /databases/$(database)/documents/roomApprovals/$(productId);
+      return exists(path) ? code in get(path).data.stationCodes &&
+        get(path).data.productId == productId : standardRoom(productId, product, code);
     }
     function compatibleRun(order, code) {
       return (!directCylinder(order) || code == 'TB-CYL') &&
-        (!order.get('compatibilityRequired', false) || approvedRoom(order.productId, code));
+        (!order.get('compatibilityRequired', false) || allowedRoom(order.productId,
+          get(/databases/$(database)/documents/catalogProducts/$(order.productId)).data, code));
     }
     function performanceReady(order) {
       return order.gltStatus == 'GOOD' || directCylinder(order);
@@ -161,7 +183,7 @@ service cloud.firestore {
     function validBoundProduct(data, id, family, direct) {
       let product = get(/databases/$(database)/documents/catalogProducts/$(id)).data;
       return matchesProduct(data, product) && product.compGroup == family &&
-        data.compatibilityRequired == true && (!direct || approvedRoom(id, 'TB-CYL')) &&
+        data.compatibilityRequired == true && (!direct || allowedRoom(id, product, 'TB-CYL')) &&
         data.componentModel == product.get('modelName', data.componentName) &&
         (data.get('inspectionMode','') == 'manual' ||
           (publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance')));
@@ -180,9 +202,9 @@ service cloud.firestore {
       let manual = data.get('inspectionMode','') == 'manual';
       let family = direct ? 'Cylinder' : data.group == 'Engine' ? 'Engine' : 'PT-PPM';
       return workflowUser() && allowedRole(profile, ['operator']) &&
-        ((direct && profile.stationCodes == ['TB-CYL'] && data.group == 'Power Train') ||
-         (!direct && !('route' in data) && ((profile.stationCodes == ['GLT-E'] && data.group == 'Engine') ||
-          (profile.stationCodes == ['GLT-PT'] && data.group == 'Power Train')))) &&
+        ((direct && 'TB-CYL' in profile.stationCodes && data.group == 'Power Train') ||
+         (!direct && !('route' in data) && (('GLT-E' in profile.stationCodes && data.group == 'Engine') ||
+          ('GLT-PT' in profile.stationCodes && data.group == 'Power Train')))) &&
         (manual ? coreTrial() && !testOrder(id) : !('inspectionMode' in data) &&
           (!coreTrial() || productId != null || testOrder(id))) &&
         (!direct || (manual && productId != null)) &&
@@ -459,10 +481,10 @@ service cloud.firestore {
     }
 
     match /{catalog}/{id} {
-      allow read: if activeStaff() && catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'];
-      allow create: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'] &&
+      allow read: if activeStaff() && catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'];
+      allow create: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'] &&
         roleIn(['admin', 'qaMaster']) && draftRevision(id, request.resource.data) && request.resource.data.revision == 1;
-      allow update: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'] &&
+      allow update: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'] &&
         roleIn(['admin', 'qaMaster']) && draftRevision(id, request.resource.data) &&
         request.resource.data.revision == resource.data.revision + 1;
     }
@@ -558,7 +580,18 @@ service cloud.firestore {
         config.sessionHours is int && config.sessionHours >= 1 && config.sessionHours <= 24 &&
         d.expiresAt is timestamp && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(config.sessionHours, 'h');
     }
+    function namedStaffProfile(profile) {
+      return profile.keys().hasOnly(['active','role','displayName','stationCodes']) &&
+        profile.active is bool && text(profile.displayName,1,120) &&
+        profile.role in ['operator','supervisor','qaMaster','monitoring'] && profile.stationCodes is list &&
+        (profile.role == 'operator' ? operatorStation(profile) : profile.stationCodes.size() == 0);
+    }
     match /staff/{uid} {
+      allow list, get: if roleIn(['admin']);
+      allow create: if roleIn(['admin']) && uid != request.auth.uid && namedStaffProfile(request.resource.data);
+      allow update: if roleIn(['admin']) && uid != request.auth.uid && resource.data.role != 'admin' &&
+        !resource.data.get('manualOnly',false) && !resource.data.get('uatOnly',false) &&
+        namedStaffProfile(request.resource.data);
       allow update: if resource.data.get('pinIssued',false) == true && resource.data.active == true &&
         resource.data.expiresAt <= request.time && resource.data.role == request.resource.data.role &&
         only(['expiresAt']) && issuedGrant(uid, request.resource.data);

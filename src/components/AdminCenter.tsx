@@ -4,13 +4,14 @@ import { getFirebase } from '../services/firebase';
 import { importReference, listCatalog, saveDraft, type CatalogCollection } from '../services/catalog';
 import { publishSheet } from '../services/checksheets';
 import {RoomMasterView} from './RoomMasterView';
+import {NamedStaffManager} from './NamedStaffManager';
 import {compatibilityDraftKind} from '../services/roomMaster';
 import type { StaffRole, Workstation } from '../types';
 
 const sections = {
   catalogProducts: 'Product Master', catalogTemplates: 'Checksheet Master',
   catalogStandards: 'Engineering Standard Profile', catalogRelationships: 'Template Relationship',
-  roomMaster: 'Room Compatibility', workstations: 'Workstation Master', catalogAssemblers: 'Assembler Master', staff: 'Staff and User Management',
+  roomMaster: 'Room Compatibility', workstations: 'Workstation Master', catalogAssemblers: 'Assembler Master', catalogCustomers:'Customer Master', staff: 'Staff and User Management',
 } as const;
 
 export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: string; stations: Workstation[] }) {
@@ -26,6 +27,9 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
   const [error, setError] = useState('');
   const [messages, setMessages] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
+  const [masterName,setMasterName]=useState('');
+  const [masterActive,setMasterActive]=useState(true);
+  const simpleMaster=tab==='catalogAssemblers'||tab==='catalogCustomers';
   const staff = tab === 'staff';
   const workstation = tab === 'workstations';
   const roomMaster = tab === 'roomMaster';
@@ -39,7 +43,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
   }, [db, tab, reload, staff, workstation, roomMaster]);
 
   function edit(row?: DocumentData) {
-    setSelected(row); setId(row?.id ?? ''); setReviewed(false);
+    setSelected(row); setId(row?.id ?? ''); setReviewed(false);setMasterName(row?.name??'');setMasterActive(row?.active!==false);
     const { updatedAt: _time, ...fields } = row ?? {};
     setContent(JSON.stringify(fields, null, 2));
   }
@@ -67,7 +71,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
     </nav>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {!!messages.length && <p role="status" className="text-sm">{messages.join(' · ')}</p>}
-    {staff && <p className="text-sm">Manage Auth accounts, staff roles and staging device grants in the Firebase Console with project IAM. </p>}
+    {staff && <NamedStaffManager/>}
     {workstation && <p className="text-sm">Create a station or edit its status and description. The existing initializer restores missing bundled definitions.</p>}
     {staff && <div className="flex flex-wrap gap-3 text-sm">
       <a className="underline" href={`https://console.firebase.google.com/project/${getFirebase().auth.app.options.projectId}/authentication/users`} target="_blank" rel="noreferrer">Open Firebase Authentication users</a>
@@ -91,7 +95,14 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
           edit();
           if (workstation) setContent(JSON.stringify({ code: '', name: '', category: '', roleTag: '', description: '', compatibleGroups: [] }, null, 2));
         }}>{workstation ? 'New workstation' : 'New draft'}</button>}
-        <label className="block text-sm">Record ID
+        {simpleMaster && <div className="space-y-3 rounded-xl bg-slate-50 p-4"><h2 className="font-semibold">{tab==='catalogAssemblers'?'Assembler':'Customer'} details</h2>
+          <label className="block text-sm">Name<input className="block w-full rounded border p-2" value={masterName} maxLength={120} onChange={e=>setMasterName(e.target.value)} /></label>
+          <label className="flex gap-2"><input type="checkbox" checked={masterActive} onChange={e=>setMasterActive(e.target.checked)}/>Active in receiving dropdown</label>
+          <button className="rounded bg-[#102b49] px-3 py-2 text-white disabled:opacity-50" disabled={busy||!masterName.trim()} onClick={()=>void action(async()=>{
+            const name=masterName.trim(); const key=selected?.id??('master-'+crypto.randomUUID());
+            await saveDraft(db,tab as CatalogCollection,key,{name,active:masterActive},selected?.revision??0);
+          },'Master record saved.')}>Save master record</button></div>}
+        {!simpleMaster && <><label className="block text-sm">Record ID
           <input className="block w-full rounded border p-2" value={id} onChange={(event) => setId(event.target.value)}
             readOnly={!!selected || staff} disabled={busy} />
         </label>
@@ -114,7 +125,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
               });
             } else await saveDraft(db, tab as CatalogCollection, id, data, selected?.revision ?? 0);
           }, workstation ? 'Workstation saved.' : 'Draft saved.')}>Save {workstation ? 'workstation' : 'draft'}</button>}
-        {tab === 'catalogRelationships' && selected && <div className="space-y-2 border-t pt-2 text-sm">
+        </>}{tab === 'catalogRelationships' && selected && <div className="space-y-2 border-t pt-2 text-sm">
           <label className="flex gap-2"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} />
             I reviewed the saved product, template, and engineering limits for this model and process.</label>
           <button className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50" disabled={!reviewed || busy || JSON.stringify(

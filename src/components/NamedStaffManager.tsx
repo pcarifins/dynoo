@@ -1,0 +1,73 @@
+import {useEffect,useState,type FormEvent} from 'react';
+import {initializeApp,deleteApp} from 'firebase/app';
+import {initializeAuth,inMemoryPersistence,connectAuthEmulator,createUserWithEmailAndPassword} from 'firebase/auth';
+import {collection,doc,onSnapshot,runTransaction,updateDoc,type DocumentData} from 'firebase/firestore';
+import {getFirebase} from '../services/firebase';
+import {testingStations} from '../services/stationAccess';
+import type {StaffRole} from '../types';
+
+export function NamedStaffManager(){
+  const [name,setName]=useState('');const [email,setEmail]=useState('');const [password,setPassword]=useState('');
+  const [existingUid,setExistingUid]=useState('');const [role,setRole]=useState<StaffRole>('operator');
+  const [stations,setStations]=useState<string[]>([]);const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');const [error,setError]=useState('');
+  const [rows,setRows]=useState<DocumentData[]>([]);
+  useEffect(()=>{
+    const {db}=getFirebase();
+    return onSnapshot(collection(db,'staff'),{includeMetadataChanges:true},snap=>{
+      if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)setRows(snap.docs.map(d=>({...d.data(),uid:d.id})).filter(d=>d.manualOnly!==true&&d.uatOnly!==true));
+    },cause=>setError(cause.message));
+  },[]);
+  async function submit(e:FormEvent){
+    e.preventDefault();setBusy(true);setMessage('');setError('');
+    const {auth,db}=getFirebase();let uid=existingUid.trim();let secondary:ReturnType<typeof initializeApp>|undefined;
+    try{
+      if(role==='operator'&&!stations.length)throw Error('Select at least one authorized workstation.');
+      if(!name.trim())throw Error('Enter a staff name.');
+      if(!uid){
+        secondary=initializeApp(auth.app.options,'staff-provision-'+crypto.randomUUID());
+        const temporary=initializeAuth(secondary,{persistence:inMemoryPersistence});
+        if(auth.emulatorConfig)connectAuthEmulator(temporary,auth.emulatorConfig.protocol+'://'+auth.emulatorConfig.host+':'+auth.emulatorConfig.port);
+        uid=(await createUserWithEmailAndPassword(temporary,email.trim(),password)).user.uid;
+      }
+      if(uid===auth.currentUser?.uid)throw Error('Cannot replace your own administrator profile.');
+      await runTransaction(db,async tx=>{
+        const ref=doc(db,'staff',uid);
+        if((await tx.get(ref)).exists())throw Error('A staff profile already exists. It was not changed.');
+        tx.set(ref,{active:true,displayName:name.trim(),role,stationCodes:role==='operator'?stations:[]});
+      });
+      setMessage('Named staff account authorized. Sign in from any device with the staff email and password.');
+      setName('');setEmail('');setExistingUid('');setStations([]);
+    }catch(cause){setError((cause instanceof Error?cause.message:String(cause))+(uid?' · Auth UID: '+uid+' (retain for recovery; no existing profile overwritten)':''));}
+    finally{setPassword('');setBusy(false);if(secondary)await deleteApp(secondary);}
+  }
+  async function toggle(row:DocumentData){
+    if(row.role==='admin'||!window.confirm(row.active?'Confirm there are no active attempts owned by this staff member before deactivation.':'Restore this named staff account?'))return;
+    setBusy(true);setError('');
+    try{
+      const {db}=getFirebase();
+      await updateDoc(doc(db,'staff',row.uid),{active:!row.active});
+      setMessage(row.active?'Named staff access deactivated; history retained.':'Named staff access restored.');
+    }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
+    finally{setBusy(false);}
+  }
+  return <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+    <h2 className="text-lg font-bold text-[#102b49]">Provision named staff once</h2>
+    <p className="text-sm text-slate-600">No browser registration. Authorize the workstations this person may operate. Existing historical identities are preserved. Use an individual staff account, not a shared administrator.</p>
+    <form onSubmit={submit} className="space-y-3">
+      <label className="block text-sm">Display name<input className="block w-full rounded border p-2" value={name} required maxLength={120} onChange={e=>setName(e.target.value)}/></label>
+      <label className="block text-sm">Existing Auth UID (optional, for recovery)<input className="block w-full rounded border p-2" value={existingUid} onChange={e=>setExistingUid(e.target.value)}/></label>
+      {!existingUid.trim()&&<div className="grid sm:grid-cols-2 gap-2"><label className="block text-sm">Staff email<input type="email" required className="block w-full rounded border p-2" value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm">Initial password<input type="password" autoComplete="new-password" required minLength={8} className="block w-full rounded border p-2" value={password} onChange={e=>setPassword(e.target.value)}/></label></div>}
+      <label className="block text-sm">Role<select className="block w-full rounded border p-2" value={role} onChange={e=>setRole(e.target.value as StaffRole)}>
+        {['operator','supervisor','qaMaster','monitoring'].map(r=><option key={r}>{r}</option>)}
+      </select></label>
+      {role==='operator'&&<fieldset className="grid grid-cols-2 sm:grid-cols-5 gap-2"><legend>Authorized workstations</legend>
+        {testingStations.map(code=><label key={code} className="rounded border bg-white p-2 text-sm"><input type="checkbox" checked={stations.includes(code)} onChange={e=>setStations(old=>e.target.checked?[...old,code]:old.filter(s=>s!==code))}/> {code}</label>)}
+      </fieldset>}
+      <button disabled={busy} className="rounded-lg bg-[#102b49] text-white px-4 py-2 disabled:opacity-50">{busy?'Provisioning…':'Create named staff access'}</button>
+    </form>
+    {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{message&&<p role="status" className="text-sm text-emerald-700">{message}</p>}
+    <h3 className="font-semibold pt-3 border-t">Named staff</h3>
+    {rows.map(row=><div key={row.uid} className="flex flex-wrap items-center gap-2 rounded-lg bg-white border p-3 text-sm"><div className="flex-1"><b>{row.displayName}</b><p>{row.role} · {row.active?'Active':'Inactive'}</p><p>{Array.isArray(row.stationCodes)?row.stationCodes.join(', '):''}</p></div>{row.role!=='admin'&&<button className="rounded border px-3 py-1" disabled={busy} onClick={()=>void toggle(row)}>{row.active?'Deactivate':'Restore'}</button>}</div>)}
+  </section>;
+}
