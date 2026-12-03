@@ -132,10 +132,14 @@ try {
   const account=await page.locator('details').filter({hasText:'monitoring account'}).textContent();
   const pinId=account.match(/Shared monitoring · ([A-Za-z0-9_-]+)/)[1];
   const record=await (await fetch(harness.base+'/staff/'+pinId,{headers:{Authorization:'Bearer owner'}})).json();
-  await harness.write('staff/'+pinId,{...record.fields,expiresAt:{timestampValue:new Date(Date.now()+22000).toISOString()}});
+  // Confirm the browser has received the shortened grant before interrupting its transport.
+  // A server write alone does not guarantee that the staff snapshot has reached this browser.
+  const expiryMarker='Shared monitoring expiry regression';
   await page.getByRole('button',{name:'Capacity',exact:true}).click();
   await page.locator('.capacity-board header strong').filter({hasText:/[0-9]:/}).waitFor();
   await page.getByText('monitoring account',{exact:true}).click();
+  await harness.write('staff/'+pinId,{...record.fields,displayName:{stringValue:expiryMarker},expiresAt:{timestampValue:new Date(Date.now()+22000).toISOString()}});
+  await page.getByText(expiryMarker+' · monitoring',{exact:true}).waitFor({timeout:10000});
   await page.getByText('Offline view ready',{exact:true}).waitFor();
   await context.setOffline(true);
   await page.getByText('STALE DATA · Read only',{exact:true}).waitFor();
