@@ -617,6 +617,13 @@ test('published digital revisions pin active runs and both UAT tracks use approv
   assert.ok(activation.ok, await activation.text());
   await denied(operator.workflow.createJobOrder(registration(idFor('MISSING-PRODUCT'))));
   const plan = stationPlan(INITIAL_WORKSTATIONS);
+  const {approveRoomProposal,referenceProducts}=await import('../src/services/roomMaster.ts');
+  for (const [unitModel, component, station] of [['HD785-7','ENGINE ASSY','D1'],['GD705A-5','TRANSMISSION','TB1']]) {
+    const productId=referenceProducts.find(p=>p.unitModel===unitModel && p.component===component).id;
+    await saveDraft(qaMaster.db,'catalogRelationships','compat-'+productId,
+      {kind:'ROOM_COMPATIBILITY_DRAFT',productId,proposedStationCodes:[station]},0);
+    await approveRoomProposal(qaMaster.db,productId,1,qaMaster.uid);
+  }
   const glt = await client('digital-uat-glt', 'operator', [plan.glt[0]], true, true);
   const gltPowerTrain=await client('digital-uat-glt-pt','operator',[plan.glt[1]],true,true);
   const dyno = await client('digital-uat-dyno', 'operator', plan.dyno, true, true);
@@ -677,7 +684,6 @@ test('certificate reads completed approved first-pass and retest attempts with s
   const { loadCertificateEvidence } = await import('../src/services/certificate.ts');
   const productId = 'pm-engine-hd7857-engineassy';
   const product = await read(admin.db, 'catalogProducts', productId);
-
   async function createAndFinish(id, retest, gltRetest = false) {
     await operator.workflow.createJobOrder({ ...registration(id), productId, componentName: product.component, model: product.unitModel });
     const test = async (testType, stationCode, workflowVersion, ng = false) => {

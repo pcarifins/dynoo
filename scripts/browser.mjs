@@ -194,6 +194,7 @@ try {
   await operatorPage.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
   await operatorPage.getByPlaceholder(/241000/).fill(orderId);
   await operatorPage.getByPlaceholder('e.g. SAA12V140E-3-10842').fill('BROWSER-SERIAL-1');
+  await operatorPage.getByLabel('Actual assembly date (WITA)').fill('2020-01-01');
   await operatorPage.getByRole('button', { name: 'Register Job Order' }).click();
   await operatorPage.getByRole('button', { name: orderId, exact: true }).waitFor();
 
@@ -224,6 +225,10 @@ try {
   console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
   await adminPage.getByRole('row').filter({ hasText: orderId }).getByText('In Performance', { exact: true }).waitFor();
   await adminPage.getByRole('button', { name: 'Allocation' }).click();
+  const approvalResponse=await fetch(dataOrigin+'/v1/projects/'+projectId+'/databases/(default)/documents/roomApprovals/pm-engine-hd7857-engineassy',{
+    method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+    body:JSON.stringify({fields:{productId:{stringValue:'pm-engine-hd7857-engineassy'},stationCodes:{arrayValue:{values:[{stringValue:'D1'}]}}}})});
+  assert.ok(approvalResponse.ok);
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
   await stationSelect.selectOption('D1');
   await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();

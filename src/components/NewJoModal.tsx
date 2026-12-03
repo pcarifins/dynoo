@@ -8,6 +8,7 @@ import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
 
 interface NewJoModalProps {
+  direct?: boolean;
   fixedGroup: 'Engine' | 'Power Train';
 
   isOpen: boolean;
@@ -15,9 +16,10 @@ interface NewJoModalProps {
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
-  isOpen, fixedGroup,
+  isOpen, fixedGroup, direct=false,
   onClose,
 }) => {
+  const [assemblyDate,setAssemblyDate]=useState('');
   const [joNumber, setJoNumber] = useState('');
   const [model,setModel]=useState('');
   const [search,setSearch]=useState('');
@@ -45,14 +47,14 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
       getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
       if (!alive) return;
-      setCatalog(receivingProducts(products as Product[],fixedGroup,trial.data()?.enabled===true));
+      setCatalog(receivingProducts(products as Product[],fixedGroup,false,direct));
       setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
       setCore(trial.data()?.enabled === true);
       setCatalogRequired(trial.data()?.enabled !== true && config.data()?.enabled === true);
       setReady(true);
     }, (cause) => { if (alive) setErrorMsg(cause.message); });
     return () => { alive = false; };
-  }, [isOpen,fixedGroup]);
+  }, [isOpen,fixedGroup,direct]);
 
   if (!isOpen) return null;
 
@@ -78,7 +80,8 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       await createJobOrder({
         joNumber: joNumber.trim(),
         expectedManual: core,
-        ...(!core ? { productId: product.id } : {}),
+        productId: product.id,
+        assemblyDate,
         group: fixedGroup,
         componentName: product.component,
         model: product.unitModel,
@@ -167,6 +170,9 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
           <div className="rounded-lg border border-slate-200 p-3 space-y-3">
             <label className="block text-xs font-bold">Search component / model
               <input className="block w-full rounded border p-2 mt-1" placeholder="Search HD785-7, TORQFLOW..." value={search} onChange={e=>{setSearch(e.target.value);setModel('');setProductId('');}}/>
+            </label>
+            <label className="block text-sm">Actual assembly date (WITA)
+              <input type="date" required value={assemblyDate} onChange={e=>setAssemblyDate(e.target.value)} className="block w-full rounded border p-2"/>
             </label>
             <label className="block text-sm">Unit Model
               <select aria-label="Unit Model" className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>

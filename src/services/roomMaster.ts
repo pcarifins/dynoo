@@ -1,3 +1,4 @@
+import {doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
 import source from '../data/reference/aquality-catalog.json';
 import type { Product } from './checksheets';
 
@@ -10,7 +11,7 @@ export const roomMaster = [
   {code:'TB1',name:'Test Bench 1',specialization:'Pump, Motor, Swing Machinery, Brake',receiving:null},
   {code:'TB2',name:'Test Bench 2',specialization:'Transmission, Torqflow, Power Module, PTO',receiving:null},
   {code:'TB3',name:'Test Bench 3',specialization:'Final Drive, Axle, Differential, Brake',receiving:null},
-  {code:'TB-CYL',name:'Cylinder Bench',specialization:'Cylinder & Suspension — direct route pending',receiving:'Cylinder (pending Package C)'},
+  {code:'TB-CYL',name:'Cylinder Bench',specialization:'Cylinder & Suspension — direct Performance route',receiving:'Cylinder & Suspension'},
   {code:'MB',name:'Mobile Bench',specialization:'Final Drive, Axle, Differential, Brake, PTO',receiving:null},
 ] as const;
 export const performanceRooms=roomMaster.filter(r=>!r.code.startsWith('GLT')).map(r=>r.code);
@@ -25,18 +26,28 @@ export function compatibilityReference(product:Product){
   if(product.compGroup==='Engine')issues.push('Individual Dyno model capability requires confirmation.');
   if(product.unitModel==='WA600-3'&&product.component==='TORQUE CONVERTER')issues.push('WA600-3 torque converter room exception.');
   if(product.unitModel==='HD785-7'&&/^AXLE ASSY FRONT (LEFT|RIGHT)$/.test(product.component))issues.push('Front axle appears in both PT-PPM and Cylinder references.');
-  if(product.compGroup==='Cylinder')issues.push('Direct Cylinder routing is not enabled in Package B.');
+  if(product.compGroup==='Cylinder')issues.push('Direct routing requires explicit TB-CYL approval.');
   return {rooms,issues};
 }
 export const compatibilityDraftKind='ROOM_COMPATIBILITY_DRAFT';
 export const compatibilityDraftId=(id:string)=>'compat-'+id;
+export async function approveRoomProposal(db:Firestore, productId:string, rev:number, uid:string){
+  await runTransaction(db,async tx=>{
+    const draft=(await tx.get(doc(db,'catalogRelationships',compatibilityDraftId(productId)))).data();
+    const product=(await tx.get(doc(db,'catalogProducts',productId))).data();
+    if(!product?.active || draft?.revision!==rev || draft.kind!==compatibilityDraftKind) throw new Error('Import the active product and reload its saved proposal.');
+    const codes=draft.proposedStationCodes;
+    if(!Array.isArray(codes)||!codes.length||codes.some(code=>!performanceRooms.includes(code)) ||
+       (product.compGroup==='Cylinder' && (codes.length!==1||codes[0]!=='TB-CYL'))) throw new Error('Select valid performance stations for this product.');
+    tx.set(doc(db,'roomApprovals',productId),{productId,stationCodes:codes,proposalRevision:rev,approvedBy:uid,approvedAt:serverTimestamp()});
+  });
+}
 export type ReceivingProduct=Product & {source:'live'|'reference'};
-export function receivingProducts(live:Product[],group:'Engine'|'Power Train',manual:boolean):ReceivingProduct[]{
+export function receivingProducts(live:Product[],group:'Engine'|'Power Train',manual:boolean,direct=false):ReceivingProduct[]{
   // Live records, including disabled records, take precedence over bundled reference data.
   const rows=new Map<string,ReceivingProduct>();
   if(manual)for(const p of referenceProducts)rows.set(p.id,{...p,source:'reference'});
   for(const p of live)rows.set(p.id,{...p,source:'live'});
-  const cylinders=new Set(referenceProducts.filter(p=>p.compGroup==='Cylinder').map(p=>p.id));
-  return [...rows.values()].filter(p=>p.active===true&&p.group===group&&p.compGroup!=='Cylinder'&&!cylinders.has(p.id)&&typeof p.unitModel==='string'&&typeof p.component==='string')
+  return [...rows.values()].filter(p=>p.active===true&&p.group===group&&(direct?p.compGroup==='Cylinder':p.compGroup===(group==='Engine'?'Engine':'PT-PPM'))&&typeof p.unitModel==='string'&&typeof p.component==='string')
     .sort((a,b)=>a.unitModel.localeCompare(b.unitModel)||a.component.localeCompare(b.component)||a.id.localeCompare(b.id));
 }

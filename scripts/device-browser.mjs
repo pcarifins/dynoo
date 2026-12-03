@@ -76,6 +76,9 @@ try {
   await page.getByText('Staging · parallel workshop trial',{exact:true}).waitFor();
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:'TEST-PHASE7',exact:true}).waitFor();
+  await write('catalogProducts/pm-engine-hd7857-engineassy',{id:{stringValue:'pm-engine-hd7857-engineassy'},
+    active:{booleanValue:true},group:{stringValue:'Engine'},compGroup:{stringValue:'Engine'},
+    unitModel:{stringValue:'HD785-7'},component:{stringValue:'ENGINE ASSY'}});
   await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
   await write('staff/'+uid,{manualOnly:{booleanValue:true},active:{booleanValue:true},displayName:{stringValue:'GLT device'},
     role:{stringValue:'operator'},stationCodes:{arrayValue:{values:[{stringValue:'GLT-E'}]}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
@@ -85,6 +88,7 @@ try {
   await page.getByPlaceholder(/241000/).fill('WORKSHOP-UI');
   await page.getByLabel('Unit Model',{exact:true}).selectOption('HD785-7');
   await page.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
+  await page.getByLabel('Actual assembly date (WITA)').fill('2020-01-01');
   await page.getByRole('button',{name:'Register Job Order'}).click();
   await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
   await page.getByRole('button',{name:'GLT Workspace'}).click();

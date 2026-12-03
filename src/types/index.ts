@@ -54,7 +54,10 @@ export interface JobOrder {
   customer: string;
   assembler: string;
   status: JobOrderStatus;
-  gltStatus: GateResult;
+  gltStatus: GateResult | 'Not Applicable';
+  route?: 'Direct Cylinder';
+  compatibilityRequired?: true;
+  componentModel?: string;
   performanceStatus: GateResult | 'Waiting' | 'Ongoing';
   assignedStation: string | null; // e.g. "Dyno 1", "Bench 1"
   assignedStationCode: string | null; // e.g. "D1", "TB1"

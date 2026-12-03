@@ -40,7 +40,7 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
     setOverrideDesc('');
   }
 
-  const readyOrders = jobOrders.filter((job) => job.status === 'In Performance' && job.gltStatus === 'GOOD' &&
+  const readyOrders = jobOrders.filter((job) => job.status === 'In Performance' && (job.gltStatus === 'GOOD' || job.route === 'Direct Cylinder') &&
     [job.joNumber, job.model, job.componentName].some((value) => value.toLowerCase().includes(searchQuery.trim().toLowerCase())));
 
   return (
@@ -66,7 +66,7 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
           {readyOrders.map((job) => {
             const stations = workstations.filter((station) => station.status !== 'Maintenance' &&
               ['Engine Dynamometer Bays', 'Power Train & Bench Stations'].includes(station.category) &&
-              station.compatibleGroups.includes(job.group));
+              (job.route==='Direct Cylinder' ? station.code==='TB-CYL' : station.compatibleGroups.includes(job.group)));
             const choice = selections[job.id] ?? job.assignedStationCode ?? '';
             return (
               <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">

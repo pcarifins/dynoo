@@ -3,7 +3,7 @@ import {
   type Firestore, type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { readJob } from './db';
-import { type Range } from './kpi';
+import { witaWeeks,type Range } from './kpi';
 import { inScope, type OrderScope, operationalSlices } from './operationalQueries';
 import type { JobOrder, TestingAttempt } from '../types';
 
@@ -15,10 +15,11 @@ export type KpiFeed = {
 export const emptyKpiFeed: KpiFeed = { loading: true, cached: false, pending: false, truncated: [],
   data: { received: [], completed: [], attempts: [] } };
 
-export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: KpiFeed) => void, scope: OrderScope = 'operations') {
+export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: KpiFeed) => void, scope: OrderScope = 'operations', weekly=false) {
   const jobs = collection(db, 'jobOrders');
   const attempts = collection(db, 'testingAttempts');
-  const parts = [0, 1];
+  const ranges=weekly?witaWeeks(range):[range];
+  const parts=ranges.flatMap((_,i)=>[i*2,i*2+1]);
   const keys = ['received', 'completed', 'attempts'] as const;
   const snapshots = new Map<string, { docs: QueryDocumentSnapshot[]; cached: boolean; pending: boolean; freshness?: number }>();
   let error: string | undefined;
@@ -41,12 +42,12 @@ export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: Kpi
   const subscriptions = keys.flatMap((key) => {
     const field = key === 'received' ? 'receiveDate' : key === 'completed' ? 'completedAt' : 'finishedAt';
     const source = key === 'attempts' ? attempts : jobs;
-    return operationalSlices(source, key === 'attempts' ? 'joId' : scope === 'manual' ? 'joNumber' : documentId(), [
-      where(field, '>=', Timestamp.fromMillis(range.fromMs)), where(field, '<', Timestamp.fromMillis(range.toMs)),
+    return ranges.flatMap((slice,index)=>operationalSlices(source, key === 'attempts' ? 'joId' : scope === 'manual' ? 'joNumber' : documentId(), [
+      where(field, '>=', Timestamp.fromMillis(slice.fromMs)), where(field, '<', Timestamp.fromMillis(slice.toMs)),
       orderBy(field, 'desc'), ...(key === 'attempts' ? [orderBy('joId', 'desc')] : scope === 'manual' ? [orderBy('joNumber','desc')] : []),
       orderBy(documentId(), 'desc'), limit(kpiPageSize),
     ], scope).map((request, i) => onSnapshot(request, { includeMetadataChanges: true }, (snapshot) => {
-      const slot = key + i;
+      const slot = key + (index*2+i);
       const cached = snapshot.metadata.fromCache;
       const pending = snapshot.metadata.hasPendingWrites;
       snapshots.set(slot, { docs: snapshot.docs, cached, pending,
@@ -55,7 +56,7 @@ export function subscribeKpiFeeds(db: Firestore, range: Range, next: (value: Kpi
     }, (cause) => {
       error = cause.code === 'permission-denied' ? 'Reporting access was denied by Firestore.' : cause.message;
       emit();
-    }));
+    })));
   });
   return () => subscriptions.forEach((stop) => stop());
 }

@@ -1,11 +1,11 @@
 import {useEffect,useMemo,useState} from 'react';
 import {getFirebase} from '../services/firebase';
 import {listCatalog,saveDraft,type Draft} from '../services/catalog';
-import {roomMaster,referenceProducts,unitModelMaster,referenceCommit,compatibilityReference,compatibilityDraftKind,compatibilityDraftId,performanceRooms} from '../services/roomMaster';
+import {roomMaster,referenceProducts,unitModelMaster,referenceCommit,compatibilityReference,compatibilityDraftKind,compatibilityDraftId,performanceRooms,approveRoomProposal} from '../services/roomMaster';
 import type {Workstation} from '../types';
 
 export function RoomMasterView({stations}:{stations:Workstation[]}){
-  const {db}=getFirebase();
+  const {db,auth}=getFirebase();
   const [drafts,setDrafts]=useState<Draft[]>([]);
   const [ready,setReady]=useState(false);
   const [search,setSearch]=useState('');
@@ -46,8 +46,15 @@ export function RoomMasterView({stations}:{stations:Workstation[]}){
       setMessage('Compatibility proposal saved. It grants no testing authorization.');setSelected('');setReload(n=>n+1);
     }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}
   }
+  async function approve(){
+    if(!product||typeof saved?.revision!=='number'||!auth.currentUser||busy)return;
+    if(!window.confirm('Approve the saved station proposal for this exact product?'))return;
+    setBusy(true);setError('');
+    try{await approveRoomProposal(db,product.id,saved.revision,auth.currentUser.uid);setMessage('Saved station proposal approved.');}
+    catch(cause){setError(String(cause));}finally{setBusy(false);}
+  }
   return <div className="space-y-4">
-    <p className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">Reference only. All room proposals remain PENDING REVIEW. Existing approved products, checksheet bindings, station access and allocation rules are unchanged. Cylinder direct receiving requires Package C.</p>
+    <p className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">Save a proposal and review it before approving workstation compatibility. Checksheet approval is separate.</p>
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{[['Component models',referenceProducts.length],['Unit models',unitModelMaster.length],['Rooms',roomMaster.length],['Saved proposals',ready?drafts.length:'—']].map(([label,n])=><div key={label} className="rounded-lg border p-3"><p className="text-xs text-slate-500">{label}</p><strong className="text-xl">{n}</strong></div>)}</div>
     <details className="rounded border p-3"><summary className="cursor-pointer font-semibold">Unit Model Master ({unitModelMaster.length})</summary><div className="mt-2 flex flex-wrap gap-2">{unitModelMaster.map(m=><span key={m} className="rounded bg-slate-100 px-2 py-1 text-xs">{m}</span>)}</div></details>
     <section className="overflow-x-auto rounded border p-3"><h2 className="font-semibold mb-2">Workstation specification reference</h2><table className="w-full text-left text-sm"><thead><tr><th>Room</th><th>Specialization</th><th>Receiving</th><th>Live registration</th></tr></thead><tbody>{roomMaster.map(r=><tr key={r.code} className="border-t"><td className="p-2 font-semibold">{r.code}</td><td className="p-2">{r.specialization}</td><td className="p-2">{r.receiving??'No'}</td><td className="p-2">{stations.find(s=>s.code===r.code)?.name??'Not registered'}</td></tr>)}</tbody></table></section>
@@ -72,7 +79,7 @@ export function RoomMasterView({stations}:{stations:Workstation[]}){
           {ref?.issues.map(issue=><p className="text-xs text-amber-700" key={issue}>{issue}</p>)}
           <div className="grid grid-cols-2 gap-2">{performanceRooms.map(r=><label key={r} className="flex gap-2 items-center rounded border p-2 text-sm"><input type="checkbox" checked={proposed.includes(r)} disabled={busy} onChange={e=>setProposed(old=>e.target.checked?[...old,r]:old.filter(x=>x!==r))}/>{r}</label>)}</div>
           <label className="block text-sm">Review notes<textarea className="block w-full rounded border p-2" value={notes} maxLength={1000} onChange={e=>setNotes(e.target.value)} disabled={busy}/></label>
-          <button className="rounded bg-slate-900 text-white px-3 py-2 text-sm disabled:opacity-40" disabled={!ready||busy} onClick={()=>void save()}>Save compatibility proposal</button><p className="text-xs text-slate-500">No approval or publishing in this screen.</p>
+          <button className="rounded bg-slate-900 text-white px-3 py-2 text-sm disabled:opacity-40" disabled={!ready||busy} onClick={()=>void save()}>Save compatibility proposal</button>{saved && <button className="ml-2 rounded border px-3 py-2 text-sm" disabled={busy} onClick={()=>void approve()}>Approve saved proposal</button>}
         </>}
       </section>
     </div>

@@ -26,3 +26,9 @@ test('manual reference receiving excludes Cylinder and respects live inactive pr
   const cyl=referenceProducts.find(p=>p.compGroup==='Cylinder');
   assert.equal(receivingProducts([cyl],'Power Train',false).length,0);
 });
+
+test('TB-CYL receiving only exposes Cylinder and Suspension catalog rows',()=>{
+  const rows=receivingProducts(referenceProducts,'Power Train',false,true);
+  assert.equal(rows.length,38);
+  assert.ok(rows.every(p=>p.compGroup==='Cylinder'));
+});

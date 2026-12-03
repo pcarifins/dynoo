@@ -357,9 +357,9 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
 
   const canOperate = profile.role === 'operator';
   const receiveGroup=canOperate ? receivingGroup(profile.stationCodes) : undefined;
-  const performanceOperator=canOperate && !receiveGroup;
-  const operatorJobs=performanceOperator ? jobOrders.filter(job=>job.gltStatus==='GOOD' && job.assignedStationCode===profile.stationCodes[0] &&
-    workstations.some(station=>station.code===job.assignedStationCode && station.compatibleGroups.includes(job.group))) : jobOrders;
+  const performanceOperator=canOperate && (!receiveGroup || profile.stationCodes[0]==='TB-CYL');
+  const operatorJobs=performanceOperator ? jobOrders.filter(job=>(job.gltStatus==='GOOD'||job.route==='Direct Cylinder') && job.assignedStationCode===profile.stationCodes[0] &&
+    workstations.some(station=>station.code===job.assignedStationCode && (job.route==='Direct Cylinder' || station.compatibleGroups.includes(job.group)))) : jobOrders;
   const canDispatch = profile.role === 'supervisor' || profile.role === 'admin';
   const canManageTemplates = profile.role === 'qaMaster' || profile.role === 'admin';
   const availableStations = workstations.filter((station) => !canOperate || profile.stationCodes.includes(station.code));
@@ -430,7 +430,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
     const station = availableStations.find((entry) => entry.status !== 'Maintenance' &&
       (kind === 'glt'
         ? entry.category === 'GLT Inspection Gates' && entry.compatibleGroups.includes(job.group)
-        : job.gltStatus==='GOOD' && entry.compatibleGroups.includes(job.group) && entry.code === job.assignedStationCode));
+        : (job.gltStatus==='GOOD'||job.route==='Direct Cylinder') && (job.route==='Direct Cylinder' || entry.compatibleGroups.includes(job.group)) && entry.code === job.assignedStationCode));
     if (!canOperate) { setHistoryOrder(job); return; }
     if (!station) {
       setActionError('Use an authorized testing station. Performance job orders also require a supervisor assignment.');
@@ -486,7 +486,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           <h2 className="text-sm font-semibold">Active testing & waiting queue</h2>
           {operatorJobs.filter(j=>j.activeTest?.stationCode===currentStation.code ||
             (j.status==='In GLT' && !j.activeTest && currentStation.category==='GLT Inspection Gates' && currentStation.compatibleGroups.includes(j.group)) ||
-            (j.status==='In Performance' && j.gltStatus==='GOOD' && currentStation.compatibleGroups.includes(j.group) && j.assignedStationCode===currentStation.code)).sort((a,b)=>Number(!!b.activeTest)-Number(!!a.activeTest)||a.queueOrder-b.queueOrder).map(j=>
+            (j.status==='In Performance' && (j.gltStatus==='GOOD'||j.route==='Direct Cylinder') && (j.route==='Direct Cylinder' || currentStation.compatibleGroups.includes(j.group)) && j.assignedStationCode===currentStation.code)).sort((a,b)=>Number(!!b.activeTest)-Number(!!a.activeTest)||a.queueOrder-b.queueOrder).map(j=>
             <div key={j.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-slate-50 p-4"><div><b>{j.joNumber}</b> · {j.model}<p>{j.componentName} · {j.activeTest?'Testing':'Waiting'}</p>
             {j.activeTest && <strong className="text-3xl tabular-nums"><LiveElapsed since={j.activeTest.startedAt}/></strong>}</div>
             <button disabled={!availableStations.length||starting||!synced||!online||currentStation.status==='Maintenance'||(!!j.activeTest && j.activeTest.operatorUid!==uid)} className="rounded bg-slate-900 px-4 py-3 text-white disabled:opacity-40"
@@ -499,7 +499,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
                   selectView(glt?'glt':'performance');
                 } catch(cause){setActionError(errorMessage(cause));} finally{setStarting(false);}
               }}>{j.activeTest?'Continue testing':j.status==='In GLT'?'Start GLT':'Start Testing'}</button></div>)}
-          {!operatorJobs.some(j=>j.activeTest?.stationCode===currentStation.code || (j.status==='In GLT' && !j.activeTest && currentStation.category==='GLT Inspection Gates' && currentStation.compatibleGroups.includes(j.group)) || (j.status==='In Performance' && j.gltStatus==='GOOD' && currentStation.compatibleGroups.includes(j.group) && j.assignedStationCode===currentStation.code)) && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-slate-500">No eligible job orders. Waiting for receipt or supervisor assignment.</p>}
+          {!operatorJobs.some(j=>j.activeTest?.stationCode===currentStation.code || (j.status==='In GLT' && !j.activeTest && currentStation.category==='GLT Inspection Gates' && currentStation.compatibleGroups.includes(j.group)) || (j.status==='In Performance' && (j.gltStatus==='GOOD'||j.route==='Direct Cylinder') && (j.route==='Direct Cylinder' || currentStation.compatibleGroups.includes(j.group)) && j.assignedStationCode===currentStation.code)) && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-slate-500">No eligible job orders. Waiting for receipt or supervisor assignment.</p>}
         </section>}
         {view === 'pipeline' && <JoPipelineView allowLookup={!performanceOperator} scope={scope} jobOrders={operatorJobs} onOpenNewJo={receiveGroup ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
@@ -526,7 +526,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
       {view === 'performance' && (perfOrder?.productId || perfOrder?.inspectionMode === 'manual') && <DigitalChecksheet key={perfOrder.id} selected={perfOrder}
         current={jobsById.get(perfOrder.id)} station={perfOrder.assignedStationCode ?? currentStation.code}
         uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
-      {receiveGroup && <NewJoModal key={receiveGroup} fixedGroup={receiveGroup} isOpen={newJo} onClose={() => setNewJo(false)} />}
+      {receiveGroup && <NewJoModal key={receiveGroup} fixedGroup={receiveGroup} direct={profile.stationCodes[0]==='TB-CYL'} isOpen={newJo} onClose={() => setNewJo(false)} />}
       </fieldset>
       {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>

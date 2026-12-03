@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
-import { connectFirestoreEmulator, getFirestore, runTransaction, getDocFromServer, getDocsFromServer, collection, doc, setDoc, terminate } from 'firebase/firestore';
+import { connectFirestoreEmulator, getFirestore, runTransaction, getDocFromServer, getDocsFromServer, collection, doc, setDoc, serverTimestamp, terminate } from 'firebase/firestore';
+import { approveRoomProposal, referenceProducts } from '../src/services/roomMaster.ts';
 import { createWorkflow } from '../src/services/workflow.ts';
 import { saveDraft } from '../src/services/catalog.ts';
 import { publishSheet } from '../src/services/checksheets.ts';
@@ -61,6 +62,12 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   for(const [table,records] of Object.entries(drafts))
     for(const [id,record] of Object.entries(records)) await saveDraft(admin.db,table,id,record,0);
   for(const id of Object.keys(drafts.catalogRelationships)) await publishSheet(admin.db,admin.uid,id);
+  async function approve(productId, station) {
+    await saveDraft(admin.db,'catalogRelationships','compat-'+productId,
+      {kind:'ROOM_COMPATIBILITY_DRAFT',productId,proposedStationCodes:[station]},0);
+    await approveRoomProposal(admin.db,productId,1,admin.uid);
+  }
+  await approve('test-engine','D1');
   const joId='TEST-PHASE7';
   await operator.flow.createJobOrder({joNumber:joId, productId:'test-engine',model:'TEST-ENGINE',componentName:'TEST Engine assembly',serialNumber:'ACCEPTANCE', group:'Engine',priority:'Normal'});
   let version=0;
@@ -88,7 +95,11 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
     assert.equal(response.status,200,await response.text());
   }
   for (const [group,joId,glt,station] of [['Engine','ACTUAL-123','GLT-E','D1'],['Power Train','DUMMY-456','GLT-PT','TB1']]) {
-    const order={group,joNumber:joId,model:'Trial',componentName:group,serialNumber:'',priority:'Normal'};
+    const product=referenceProducts.find(p=>p.group===group && p.compGroup!=='Cylinder');
+    await saveDraft(admin.db,'catalogProducts',product.id,product,0);
+    await approve(product.id,station);
+    const order={group,joNumber:joId,model:product.unitModel,componentName:product.component,productId:product.id,
+      expectedManual:true,assemblyDate:'2020-01-01',serialNumber:'',priority:'Normal'};
     const receiver=glt==='GLT-E'?operator:gpt;
     const tester=station==='D1'?pinDyno:bench;
     await assert.rejects(supervisor.flow.createJobOrder(order),/role/);
@@ -151,6 +162,36 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
       else if(!e.fromCache){ready.add(e.feed);if(ready.size===4){stop();resolve();}}
     },operator.db,'manual');
   });
+  await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
+  const cylinder=await actor();
+  await grant(cylinder,'operator',['TB-CYL']);
+  const product=referenceProducts.find(p=>p.compGroup==='Cylinder');
+  await saveDraft(admin.db,'catalogProducts',product.id,product,0);
+  const direct={group:product.group,joNumber:'CYLINDER-01',model:product.unitModel,componentName:product.component,
+    productId:product.id,expectedManual:true,assemblyDate:'2020-01-01',serialNumber:'',priority:'Normal'};
+  await assert.rejects(cylinder.flow.createJobOrder(direct),/approved workstation/);
+  await approve(product.id,'TB-CYL');
+  await assert.rejects(gpt.flow.createJobOrder(direct),/outside this receiving/);
+  const id=await cylinder.flow.createJobOrder(direct);
+  const ref=doc(cylinder.db,'jobOrders',id);
+  const pending=(await getDocFromServer(ref)).data();
+  assert.equal(pending.gltStatus,'Not Applicable');
+  assert.equal(pending.assignedStationCode,'TB-CYL');
+  assert.equal(pending.productId,product.id);
+  assert.equal(pending.assemblyDate.toDate().toISOString(),'2019-12-31T16:00:00.000Z');
+  await assert.rejects(supervisor.flow.allocateWorkstation({joId:id,workflowVersion:0,stationCode:'TB1',queueOrder:1}),/Cylinder/);
+  const forged='FORGED-CYL';
+  await denied(setDoc(doc(gpt.db,'jobOrders',forged),{...pending,id:forged,joNumber:forged,createdBy:gpt.uid,
+    receiveDate:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+  await denied(setDoc(doc(cylinder.db,'roomApprovals',product.id),{productId:product.id,stationCodes:['TB1']}));
+  const input={joId:id,stationCode:'TB-CYL',testType:'Performance',workflowVersion:0};
+  await assert.rejects(operator.flow.startTest(input),/not assigned/);
+  await cylinder.flow.startTest(input);
+  await cylinder.flow.submitManual({...input,workflowVersion:1,result:'GOOD',notes:''});
+  const done=(await getDocFromServer(ref)).data();
+  assert.equal(done.status,'Done');
+  assert.equal(done.gltAttempts,0);
+  assert.equal(done.gltFinishDate,undefined);
   await grant(operator,'operator',['D1'],Date.now()-60000); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
   await grant(operator,'operator',['D1']); await write('systemConfig/manualAccess',{enabled:{booleanValue:false}}); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
  } finally { await Promise.all(apps.map(async ({app,db})=>{await terminate(db);await deleteApp(app);})); }

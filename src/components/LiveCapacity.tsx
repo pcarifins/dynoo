@@ -5,13 +5,11 @@ import {formatFirestoreTimestamp} from '../services/db';
 
 import {getFirebase} from '../services/firebase';
 import {emptyKpiFeed,subscribeKpiFeeds} from '../services/kpiFeeds';
-import {calculateKpis,witaDay,witaRange} from '../services/kpi';
+import {calculateKpis,dailyStationCompletions,witaDay,witaRange} from '../services/kpi';
 import type {OrderScope} from '../services/operationalQueries';
 
-function DailySummary({scope,day,jobs,stations,now}:{scope:OrderScope;day:string;jobs:JobOrder[];stations:Workstation[];now:number}){
-  const [feed,setFeed]=useState(emptyKpiFeed);
-  useEffect(()=>subscribeKpiFeeds(getFirebase().db,witaRange(day,day),setFeed,scope),[day,scope]);
-  const ready=!feed.loading&&!feed.error&&!feed.cached&&!feed.pending;
+function DailySummary({scope,day,jobs,stations,now,feed}:{scope:OrderScope;day:string;jobs:JobOrder[];stations:Workstation[];now:number;feed:typeof emptyKpiFeed}){
+  const ready=!feed.loading&&!feed.error&&!feed.cached&&!feed.pending&&!feed.truncated.length;
   const data=calculateKpis({scope,...feed.data,active:jobs,related:[],stations,range:witaRange(day,day),now,filters:{group:'',product:'',model:''},grain:'day',dimension:'group'});
   return <div><div className="capacity-daily">{[
     ['Received today',data.received],['GLT GOOD today',data.gltCompleted],['Final GOOD today',data.completed],['NG JO today',data.ngOrders]
@@ -54,13 +52,24 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
   const waiting=jobOrders.filter(j=>!j.activeTest&&(j.status==='In GLT'||j.status==='In Performance')).length;
   const reviewCount=jobOrders.filter(j=>j.status==='Retest Review'||j.status==='MRI Review').length;
   const day=now!==undefined?witaDay(now):undefined;
+  const [daily,setDaily]=useState<{day:string;feed:typeof emptyKpiFeed}>();
+  const online=connection==='Connected · synced';
+  useEffect(()=>{
+    setDaily(undefined);
+    if(!scope||!day||!online)return;
+    return subscribeKpiFeeds(getFirebase().db,witaRange(day,day),feed=>setDaily({day,feed}),scope);
+  },[scope,day,online]);
+  const dayFeed=daily?.day===day?daily?.feed:undefined;
+  const counts=day && online && dayFeed && !dayFeed.loading && !dayFeed.cached && !dayFeed.pending &&
+    !dayFeed.error && !dayFeed.truncated.length
+    ?dailyStationCompletions(dayFeed.data.completed,dayFeed.data.attempts,witaRange(day,day)):undefined;
   return <section ref={panel} className="capacity-board">
     <header><div><h1>DynoDyn | LIVE TESTING CAPACITY</h1></div><div>
       <strong>{now?new Date(now).toLocaleTimeString('en-GB',{timeZone:'Asia/Makassar'}):'—'} WITA</strong>
       <p>{connection} · Last confirmed sync {lastSync?formatFirestoreTimestamp(lastSync):'—'}</p>
       <button onClick={async()=>{try{if(full)await document.exitFullscreen();else await panel.current?.requestFullscreen();}catch{setError('Fullscreen unavailable in this browser.');}}}>{full?'Exit fullscreen':'Fullscreen'}</button>
       {onBack && <button onClick={onBack}>Dashboard</button>}{error && <p>{error}</p>}</div></header>
-    {scope && day && connection==='Connected · synced' && now!==undefined ? <DailySummary key={day} scope={scope} day={day} jobs={jobOrders} stations={workstations} now={now}/> : <small>Daily totals unavailable · waiting for synchronized server clock and reporting access</small>}
+    {scope && day && connection==='Connected · synced' && now!==undefined ? <DailySummary feed={dayFeed??emptyKpiFeed} key={day} scope={scope} day={day} jobs={jobOrders} stations={workstations} now={now}/> : <small>Daily totals unavailable · waiting for synchronized server clock and reporting access</small>}
     <div className="capacity-daily">{[['Active testing',active],['Waiting JO',waiting],['NG / Retest review',reviewCount]].map(([label,n])=><div key={label}><small>{label} (visible scope)</small><strong>{connection==='Connected · synced'?n:'—'}</strong></div>)}</div>
     <aside>{Object.keys(colors).map(s=>{const n=cards.filter(c=>c.status===s).length;return n>0 && <span key={s} style={{color:colors[s]}}>{n} {s}</span>})}</aside>
     {!full && onBack && <label>Station group <select className="rounded bg-slate-800 p-1" value={group} onChange={e=>setGroup(e.target.value)}>
@@ -71,7 +80,7 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
       <strong style={{color:colors[status]}}>{status==='Unconfirmed'?'No observed run · unconfirmed':status}</strong>
       {job && <><h3>{!full && onOrder?<button onClick={()=>onOrder(job)}>{job.joNumber}</button>:job.joNumber}</h3><p>{job.model} · {job.componentName}</p></>}
       {job?.activeTest && <><b>{status==='Stale' && 'Estimate · '}{estimate && job.activeTest.startedAt ? Math.max(0,Math.floor((estimate-job.activeTest.startedAt.toMillis())/1000))+' s' : <LiveElapsed since={job.activeTest.startedAt}/>}</b><p>Started {formatFirestoreTimestamp(job.activeTest.startedAt)} WITA</p></>}
-      {completed && <p className="text-blue-300">Latest visible GOOD today · {completed.joNumber}</p>}
+      <p className="text-blue-300">Completed today · {counts ? counts.get(code)??0 : '—'}</p>
       <footer>{code.startsWith('GLT')?(station?'Shared queue '+sharedQueue.length:'Queue unknown'):station?'Queued '+queue.length:'Queue unknown'}</footer>
       {!full && onOrder && queue.length+sharedQueue.length>0 && <details><summary>View queue</summary>
         {[...queue,...sharedQueue].map(entry=><button key={entry.id} onClick={()=>onOrder(entry)}>{entry.joNumber} · {entry.model}</button>)}</details>}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getFirebase } from '../services/firebase';
-import { bucket, calculateKpis, witaDay, witaRange, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
+import { bucket, calculateKpis, witaDay, witaRange, witaWeeks, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
 import { emptyKpiFeed, loadAttemptOrders, subscribeKpiFeeds } from '../services/kpiFeeds';
 import { formatDuration } from '../services/leadTime';
 import type { JobOrder, Workstation } from '../types';
@@ -84,7 +84,7 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
   const [trendPage, setTrendPage] = useState(0);
   const [agingPage, setAgingPage] = useState(0);
   const now = useServerNow();
-  useEffect(() => subscribeKpiFeeds(db, range, setFeed, scope), [db, range, scope]);
+  useEffect(() => subscribeKpiFeeds(db, range, setFeed, scope,true), [db, range, scope]);
 
   const known = new Set([...activeOrders, ...feed.data.received, ...feed.data.completed].map((job) => job.id));
   const missing = [...new Set(feed.data.attempts.map((attempt) => attempt.joId))]
@@ -123,17 +123,13 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
 
   const weeks = useMemo(() => {
     const result: {label:string;range:Range;data:ReturnType<typeof calculateKpis>;future:boolean}[] = [];
-    for(let cursor=range.fromMs;cursor<range.toMs;){
-      const monday=Date.parse(bucket(cursor,'week')+'T00:00:00Z')-8*3600000;
-      const end=Math.min(range.toMs,monday+7*86400000);
-      const weekRange={fromMs:cursor,toMs:end};
-      result.push({label:'W'+(result.length+1),range:weekRange,future:cursor>(now??Date.now()),
+    for(const weekRange of witaWeeks(range)){
+      result.push({label:'W'+(result.length+1),range:weekRange,future:weekRange.fromMs>(now??Date.now()),
         data:calculateKpis({scope,...feed.data,active:activeOrders,stations:workstations,related:Object.values(related).filter((j):j is JobOrder=>!!j),range:weekRange,now,filters,grain:'week',dimension})});
-      cursor=end;
     }
     return result;
   },[range,now,scope,feed.data,activeOrders,workstations,related,filters,dimension]);
-  const reportReady=periodReady && !missing && !joinError;
+  const reportReady=periodReady && !missing && !joinError && !feed.truncated.length;
   const hour=(v:number|undefined)=>v===undefined?undefined:v/3600000;
   const points=(fn:(v:typeof data)=>number|undefined)=>weeks.map(w=>({label:w.label,value:reportReady&&!w.future?fn(w.data):undefined}));
   return <div className="space-y-4">
@@ -151,7 +147,8 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
         Partial report · {feed.truncated.join(', ')} reached the query limit. Narrow the date range for complete results.</p>}
       {!!missing && periodReady && !joinError && <p className="text-sm text-slate-600">Loading related order dimensions…</p>}
       {now === undefined && <p className="text-xs text-slate-600">Waiting for server clock calibration. Live ages and calendar occupancy are unavailable.</p>}
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-4">
+        <Selector label="Workstation" items={workstations.map(s=>s.code)} value={filters.station??''} choose={station=>setFilters({...filters,station})} />
         <Selector label="Component group" items={data.dimensions.groups} value={filters.group} choose={(group) => setFilters({ ...filters, group })} />
         <Selector label="Product" items={data.dimensions.products} value={filters.product} choose={(product) => setFilters({ ...filters, product })} />
         <Selector label="Model" items={data.dimensions.models} value={filters.model} choose={(model) => setFilters({ ...filters, model })} />

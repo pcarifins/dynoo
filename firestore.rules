@@ -142,11 +142,27 @@ service cloud.firestore {
         binding.sheetId == key + '--' + string(binding.revision);
     }
 
+    function directCylinder(data) {
+      return data.get('route','') == 'Direct Cylinder' && data.gltStatus == 'Not Applicable';
+    }
+    function approvedRoom(productId, code) {
+      let approval=get(/databases/$(database)/documents/roomApprovals/$(productId)).data;
+      return approval.productId == productId && approval.stationCodes.size() > 0 &&
+        (code == '' || code in approval.stationCodes);
+    }
+    function compatibleRun(order, code) {
+      return (!directCylinder(order) || code == 'TB-CYL') &&
+        (!order.get('compatibilityRequired', false) || approvedRoom(order.productId, code));
+    }
+    function performanceReady(order) {
+      return order.gltStatus == 'GOOD' || directCylinder(order);
+    }
     function validProduct(data) {
       let id = data.get('productId', null);
       return id == null ? !digitalRequired() :
         text(id, 1, 120) && (!id.matches('^test-.*') || manualOrder(data.joNumber)) && matchesProduct(data, get(/databases/$(database)/documents/catalogProducts/$(id)).data) &&
-        publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance');
+        (data.get('inspectionMode','') == 'manual' ||
+          (publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance')));
     }
 
     function pinned(run, order) {
@@ -157,24 +173,37 @@ service cloud.firestore {
 
     function orderCreation(id, data) {
       let profile = staff();
+      let productId = data.get('productId', null);
+      let direct = directCylinder(data);
+      let manual = data.get('inspectionMode','') == 'manual';
+      let family = direct ? 'Cylinder' : data.group == 'Engine' ? 'Engine' : 'PT-PPM';
       return workflowUser() && allowedRole(profile, ['operator']) &&
-        ((profile.stationCodes == ['GLT-E'] && data.group == 'Engine') ||
-         (profile.stationCodes == ['GLT-PT'] && data.group == 'Power Train')) &&
-        (data.get('inspectionMode', '') == 'manual'
-        ? coreTrial() && !testOrder(id) && data.get('productId', null) == null
-        : !('inspectionMode' in data) && (data.get('productId', null) != null || !coreTrial() || testOrder(id)) && (!stagingDevice() || data.get('productId', null) != null) && validProduct(data)) &&
+        ((direct && profile.stationCodes == ['TB-CYL'] && data.group == 'Power Train') ||
+         (!direct && !('route' in data) && ((profile.stationCodes == ['GLT-E'] && data.group == 'Engine') ||
+          (profile.stationCodes == ['GLT-PT'] && data.group == 'Power Train')))) &&
+        (manual ? coreTrial() && !testOrder(id) : !('inspectionMode' in data) &&
+          (!coreTrial() || productId != null || testOrder(id))) &&
+        (!direct || (manual && productId != null)) && validProduct(data) &&
+        (productId == null ? !('compatibilityRequired' in data) && !('componentModel' in data) &&
+          request.auth.token.aud != 'dynodyn-staging' :
+          (get(/databases/$(database)/documents/catalogProducts/$(productId)).data.compGroup == family &&
+            data.compatibilityRequired == true && (!direct || approvedRoom(productId, 'TB-CYL')) &&
+            data.componentModel == get(/databases/$(database)/documents/catalogProducts/$(productId)).data.get('modelName',data.componentName))) &&
+        (!('assemblyDate' in data) || (data.assemblyDate is timestamp && data.assemblyDate <= request.time)) &&
         data.keys().hasOnly([
           'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
           'notes', 'status', 'gltStatus', 'performanceStatus', 'assignedStation', 'assignedStationCode',
           'queueOrder', 'priority', 'createdBy', 'workflowVersion', 'gltAttempts', 'performanceAttempts',
-          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId', 'inspectionMode'
+          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId', 'inspectionMode', 'route', 'compatibilityRequired', 'componentModel', 'assemblyDate'
         ]) &&
         id.matches('^[A-Z0-9][A-Z0-9_-]{0,63}$') && data.id == id && data.joNumber == id &&
         data.group in ['Engine', 'Power Train'] &&
         text(data.componentName, 1, 120) && text(data.model, 1, 120) && text(data.serialNumber, data.get('inspectionMode','') == 'manual' ? 0 : 1, 120) &&
         text(data.customer, 0, 160) && text(data.assembler, 0, 160) && text(data.notes, 0, 4000) &&
-        data.status == 'In GLT' && data.gltStatus == 'Pending' && data.performanceStatus == 'Waiting' &&
-        data.assignedStation == null && data.assignedStationCode == null && data.queueOrder == 99 &&
+        data.performanceStatus == 'Waiting' &&
+        (direct ? data.status == 'In Performance' && data.assignedStationCode == 'TB-CYL' &&
+          validStation('TB-CYL',data.assignedStation,'Engine',['Engine Dynamometer Bays','Power Train & Bench Stations']) :
+          data.status == 'In GLT' && data.gltStatus == 'Pending' && data.assignedStation == null && data.assignedStationCode == null) && data.queueOrder == 99 &&
         data.priority in ['Normal', 'Urgent'] && data.createdBy == request.auth.uid &&
         data.workflowVersion == 0 && data.gltAttempts == 0 && data.performanceAttempts == 0 &&
         data.lastAttemptId == null && data.openMriId == null &&
@@ -182,10 +211,11 @@ service cloud.firestore {
     }
 
     function dispatch(before, after) {
-      return before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
+      return before.status == 'In Performance' && performanceReady(before) &&
         before.get('activeTest', null) == null && only(['assignedStation', 'assignedStationCode', 'queueOrder', 'workflowVersion', 'updatedAt']) &&
         after.queueOrder is int && after.queueOrder >= 1 && after.queueOrder <= 999 &&
-        validStation(after.assignedStationCode, after.assignedStation, before.group,
+        compatibleRun(before,after.assignedStationCode) &&
+        validStation(after.assignedStationCode, after.assignedStation, directCylinder(before) ? 'Engine' : before.group,
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
     }
 
@@ -197,15 +227,16 @@ service cloud.firestore {
       return before.get('activeTest', null) == null && before.get('openMriId', null) == null &&
         only(['activeTest', marker, 'workflowVersion', 'updatedAt']) &&
         run.keys().hasOnly(['testType', 'startedAt', 'operatorUid', 'stationCode', 'sheetRevisionId']) &&
-        (before.get('productId', null) == null ? run.get('sheetRevisionId', null) == null : pinned(run, before)) &&
+        ((before.get('productId', null) == null || before.get('inspectionMode','') == 'manual') ? run.get('sheetRevisionId', null) == null : pinned(run, before)) &&
         run.operatorUid == request.auth.uid && run.startedAt == request.time &&
         run.stationCode in profile.stationCodes &&
         (before.get(count, 0) == 0 ? after[marker] == request.time : after.get(marker, null) == before.get(marker, null)) &&
         ((glt && before.status == 'In GLT' && before.gltStatus == 'Pending' &&
           validStation(run.stationCode, station(run.stationCode).name, before.group, ['GLT Inspection Gates'])) ||
-         (run.testType == 'Performance' && before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
+         (run.testType == 'Performance' && before.status == 'In Performance' && performanceReady(before) &&
           before.performanceStatus in ['Waiting', 'Ongoing'] && before.assignedStationCode == run.stationCode &&
-          validStation(run.stationCode, before.assignedStation, before.group,
+          compatibleRun(before,run.stationCode) &&
+          validStation(run.stationCode, before.assignedStation, directCylinder(before) ? 'Engine' : before.group,
             ['Engine Dynamometer Bays', 'Power Train & Bench Stations'])));
     }
 
@@ -227,7 +258,7 @@ service cloud.firestore {
     }
 
     function performanceTransition(before, after, attempt, name) {
-      return before.status == 'In Performance' && before.gltStatus == 'GOOD' &&
+      return before.status == 'In Performance' && performanceReady(before) &&
         before.performanceStatus in ['Waiting', 'Ongoing'] && before.assignedStationCode == attempt.stationCode &&
         only(['status', 'performanceStatus', 'perfTester', 'perfFinishDate', 'completedAt', 'performanceAttempts',
           'lastAttemptId', 'activeTest', 'retest', 'lastPerformanceFinishedAt', 'workflowVersion', 'updatedAt']) &&
@@ -305,7 +336,7 @@ service cloud.firestore {
     }
 
     function performanceAttempt(data, job) {
-      return job.status == 'In Performance' && job.gltStatus == 'GOOD' &&
+      return job.status == 'In Performance' && performanceReady(job) &&
         job.assignedStationCode == data.stationCode && text(data.templateId, 1, 128) &&
         template(data.templateId).group == job.group &&
         template(data.templateId).version == data.templateVersion &&
@@ -393,6 +424,7 @@ service cloud.firestore {
           'templateId', 'templateVersion', 'startedAt', 'finishedAt', 'retest', 'sheetRevisionId','inspectionMode']) &&
         data.id == id && data.joNumber == before.joNumber &&
         data.operatorUid == request.auth.uid && data.operator == profile.displayName &&
+        (data.testType != 'Performance' || compatibleRun(before,data.stationCode)) &&
         data.stationCode in profile.stationCodes && data.createdAt == request.time &&
         data.finishedAt == request.time && data.startedAt == before.activeTest.startedAt &&
         before.activeTest.operatorUid == request.auth.uid && before.activeTest.stationCode == data.stationCode &&
@@ -432,6 +464,24 @@ service cloud.firestore {
       allow update: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers'] &&
         roleIn(['admin', 'qaMaster']) && draftRevision(id, request.resource.data) &&
         request.resource.data.revision == resource.data.revision + 1;
+    }
+
+    function roomApproval(id, data) {
+      let key='compat-'+id;
+      let proposal=get(/databases/$(database)/documents/catalogRelationships/$(key)).data;
+      let product=get(/databases/$(database)/documents/catalogProducts/$(id)).data;
+      return roleIn(['admin','qaMaster']) && product.active == true &&
+        data.keys().hasOnly(['productId','stationCodes','proposalRevision','approvedBy','approvedAt']) &&
+        data.productId == id && data.approvedBy == request.auth.uid && data.approvedAt == request.time &&
+        proposal.kind == 'ROOM_COMPATIBILITY_DRAFT' && proposal.productId == id &&
+        proposal.revision == data.proposalRevision && data.stationCodes == proposal.proposedStationCodes &&
+        data.stationCodes is list && data.stationCodes.size() > 0 &&
+        data.stationCodes.hasOnly(['D1','D2','D3','TB-CYL','MB','TB1','TB2','TB3']) &&
+        (product.compGroup != 'Cylinder' || data.stationCodes == ['TB-CYL']);
+    }
+    match /roomApprovals/{id} {
+      allow read: if activeStaff();
+      allow create, update: if roomApproval(id,request.resource.data);
     }
 
     function validSheet(id, sheet) {

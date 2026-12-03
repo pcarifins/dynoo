@@ -80,3 +80,29 @@ test('same-order retests in both stages count once; filters apply to joined hist
   assert.deepEqual(result.retestRate, { numerator: 1, denominator: 1 });
   assert.deepEqual(result.trends.map((row) => row.series).sort(), ['D1', 'GLT-E']);
 });
+
+test('direct Cylinder excludes GLT and measures Performance waiting from receipt', () => {
+  const cylinder=job('CYL', {route:'Direct Cylinder',gltStatus:'Not Applicable',assignedStationCode:'TB-CYL',
+    gltGoodAt:undefined,firstGltStartedAt:undefined});
+  const run=attempt('CYL-P','CYL','Performance',1,stamp(20),stamp(60),'GOOD',{stationCode:'TB-CYL'});
+  const result=calculateKpis({...base,received:[cylinder],completed:[cylinder],attempts:[run],filters:{...base.filters,station:'TB-CYL'}});
+  assert.equal(result.durations.gltWait.total,0);
+  assert.equal(result.firstGltPass.denominator,0);
+  assert.equal(result.durations.performanceWait.average,20*60000);
+  assert.equal(result.durations.total.average,60*60000);
+  assert.equal(result.completed,1);
+});
+
+test('WITA month can span six weeks and daily station counts deduplicate and respect boundaries', async () => {
+  const {witaWeeks,dailyStationCompletions}=await import('../src/services/kpi.ts');
+  const month=witaRange('2026-08-01','2026-08-31');
+  const weeks=witaWeeks(month);
+  assert.equal(weeks.length,6);
+  assert.equal(weeks[0].fromMs,month.fromMs);
+  assert.equal(weeks.at(-1).toMs,month.toMs);
+  assert.ok(weeks.slice(1).every((week,index)=>week.fromMs===weeks[index].toMs));
+  const order=job('A');
+  const glt=attempt('A-GLT','A','GLT',1,stamp(5),stamp(10));
+  const outside=job('OUTSIDE',{finalGoodAt:Timestamp.fromMillis(range.toMs)});
+  assert.deepEqual([...dailyStationCompletions([order,order,outside],[glt,glt],range)],[['D1',1],['GLT-E',1]]);
+});

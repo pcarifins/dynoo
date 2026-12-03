@@ -32,6 +32,28 @@ export function bucket(ms: number, grain: Grain) {
   return date.toISOString().slice(0, 10);
 }
 
+export function witaWeeks(range:Range):Range[] {
+  const weeks:Range[]=[];
+  for(let fromMs=range.fromMs;fromMs<range.toMs;){
+    const monday=Date.parse(bucket(fromMs,'week')+'T00:00:00Z')-witaOffset;
+    const toMs=Math.min(range.toMs,monday+7*dayMs);
+    weeks.push({fromMs,toMs});fromMs=toMs;
+  }
+  return weeks;
+}
+
+export function dailyStationCompletions(orders:JobOrder[],attempts:TestingAttempt[],range:Range) {
+  const counts=new Map<string,Set<string>>();
+  function add(code:string,id:string){
+    const jobs=counts.get(code)??new Set<string>();jobs.add(id);counts.set(code,jobs);
+  }
+  for(const j of orders)if(operationalId(j.id) && !j.pendingTiming && j.status==='Done' &&
+    j.performanceStatus==='GOOD' && j.assignedStationCode && inRange(clock(j.finalGoodAt),range))add(j.assignedStationCode,j.id);
+  for(const a of attempts)if(operationalId(a.joId) && a.testType==='GLT' && a.overallResult==='GOOD' &&
+    inRange(clock(a.finishedAt),range))add(a.stationCode,a.joId);
+  return new Map([...counts].map(([code,jobs])=>[code,jobs.size]));
+}
+
 const clock = (value: unknown) => value instanceof Timestamp ? value.toMillis() : undefined;
 const inRange = (time: number | undefined, range: Range) => time !== undefined && time >= range.fromMs && time < range.toMs;
 
@@ -66,7 +88,7 @@ function occupied(intervals: [number, number][], start: number, end: number) {
 }
 
 export type Dimension = 'group' | 'product' | 'model' | 'station';
-export type Filters = { group: string; product: string; model: string };
+export type Filters = { group: string; product: string; model: string; station?:string };
 
 export function calculateKpis(input: {
   scope?: OrderScope; received: JobOrder[]; completed: JobOrder[]; active: JobOrder[]; attempts: TestingAttempt[];
@@ -79,7 +101,8 @@ export function calculateKpis(input: {
   const product = (job: JobOrder) => job.productId || job.componentName || 'Unknown product';
   const compatible = (job?: JobOrder) => (!filters.group || job?.group === filters.group) &&
     (!filters.product || (job && product(job) === filters.product)) && (!filters.model || job?.model === filters.model);
-  const reportable = (job: JobOrder) => operationalId(job.id) && !job.pendingTiming && compatible(job);
+  const reportable = (job: JobOrder) => operationalId(job.id) && !job.pendingTiming && compatible(job) &&
+    (!filters.station || (job.activeTest?.stationCode ?? job.assignedStationCode)===filters.station);
   const received = unique(input.received).filter((job) => reportable(job) && inRange(clock(job.receivedAt), range));
   const completed = unique(input.completed).filter((job) => reportable(job) && job.status === 'Done' &&
     job.performanceStatus === 'GOOD' && inRange(clock(job.finalGoodAt), range));
@@ -90,7 +113,7 @@ export function calculateKpis(input: {
     return now !== undefined && start !== undefined && now >= start ? now - start : undefined;
   };
   const accepted = unique(input.attempts).filter((attempt) => operationalId(attempt.joId) &&
-    inRange(clock(attempt.finishedAt), range) && compatible(allJobs.get(attempt.joId)));
+    inRange(clock(attempt.finishedAt), range) && (!filters.station || attempt.stationCode===filters.station) && compatible(allJobs.get(attempt.joId)));
   const bySequence = new Map<string, TestingAttempt[]>();
   for (const a of accepted) {
     const key = JSON.stringify([a.joId, a.testType, a.attemptNumber]);
@@ -170,9 +193,9 @@ export function calculateKpis(input: {
     retestRate: { numerator: new Set(retests.map((a) => a.joId)).size, denominator: new Set(attempts.map((a) => a.joId)).size },
     durations: {
       aging: summary(active.map(age)),
-      gltWait: summary(received.map((j) => length(j.receivedAt, j.firstGltStartedAt))),
+      gltWait: summary(received.filter(j=>j.route!=='Direct Cylinder').map((j) => length(j.receivedAt, j.firstGltStartedAt))),
       gltRun: summary(glt.map((a) => length(a.startedAt, a.finishedAt))),
-      performanceWait: summary(firstPerformance.map((a) => length(allJobs.get(a.joId)?.gltGoodAt, a.startedAt))),
+      performanceWait: summary(firstPerformance.map((a) => length(allJobs.get(a.joId)?.route==='Direct Cylinder'?allJobs.get(a.joId)?.receivedAt:allJobs.get(a.joId)?.gltGoodAt, a.startedAt))),
       performanceRun: summary(firstPerformance.map((a) => length(a.startedAt, a.finishedAt))),
       retestWait: summary(retests.map((a) => length(a.retest?.previousFinishedAt, a.startedAt))),
       retestRun: summary(retests.map((a) => length(a.startedAt, a.finishedAt))),
