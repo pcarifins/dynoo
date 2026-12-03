@@ -15,7 +15,7 @@ export function NamedStaffManager(){
   useEffect(()=>{
     const {db}=getFirebase();
     return onSnapshot(collection(db,'staff'),{includeMetadataChanges:true},snap=>{
-      if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)setRows(snap.docs.map(d=>({...d.data(),uid:d.id})).filter(d=>d.manualOnly!==true&&d.uatOnly!==true));
+      if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)setRows(snap.docs.map((d):DocumentData=>({...d.data(),uid:d.id})).filter(d=>d.manualOnly!==true&&d.uatOnly!==true));
     },cause=>setError(cause.message));
   },[]);
   async function submit(e:FormEvent){

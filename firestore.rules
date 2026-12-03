@@ -55,7 +55,7 @@ service cloud.firestore {
     }
 
     function allowedRole(profile, roles) {
-      return validProfile(profile) && profile.role in roles;
+      return profile.role in roles && validProfile(profile);
     }
 
     function roleIn(roles) {
@@ -167,10 +167,12 @@ service cloud.firestore {
             product.compGroup == 'PT-PPM' && code in ['TB1','TB2','TB3','MB']) &&
             lineFor(code) in get(/databases/$(database)/documents/catalogRelationships/$(relationId)).data.compatibleLineIds);
     }
+    function matchesRoomApproval(approval, productId, code) {
+      return approval.productId == productId && code in approval.stationCodes;
+    }
     function allowedRoom(productId, product, code) {
       let path = /databases/$(database)/documents/roomApprovals/$(productId);
-      return exists(path) ? code in get(path).data.stationCodes &&
-        get(path).data.productId == productId : standardRoom(productId, product, code);
+      return exists(path) ? matchesRoomApproval(get(path).data, productId, code) : standardRoom(productId, product, code);
     }
     function compatibleRun(order, code) {
       return (!directCylinder(order) || code == 'TB-CYL') &&
@@ -481,7 +483,7 @@ service cloud.firestore {
     }
 
     match /{catalog}/{id} {
-      allow read: if activeStaff() && catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'];
+      allow read: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'] && activeStaff();
       allow create: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'] &&
         roleIn(['admin', 'qaMaster']) && draftRevision(id, request.resource.data) && request.resource.data.revision == 1;
       allow update: if catalog in ['catalogProducts', 'catalogTemplates', 'catalogStandards', 'catalogRelationships', 'catalogAssemblers', 'catalogCustomers'] &&
@@ -587,11 +589,12 @@ service cloud.firestore {
         (profile.role == 'operator' ? operatorStation(profile) : profile.stationCodes.size() == 0);
     }
     match /staff/{uid} {
-      allow list, get: if roleIn(['admin']);
-      allow create: if roleIn(['admin']) && uid != request.auth.uid && namedStaffProfile(request.resource.data);
-      allow update: if roleIn(['admin']) && uid != request.auth.uid && resource.data.role != 'admin' &&
+      allow list: if roleIn(['admin']);
+      allow get: if request.auth != null && request.auth.uid != uid && request.auth.token.firebase.sign_in_provider == 'password' && roleIn(['admin']);
+      allow create: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'password' && uid != request.auth.uid && namedStaffProfile(request.resource.data) && roleIn(['admin']);
+      allow update: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'password' && uid != request.auth.uid && resource.data.role != 'admin' &&
         !resource.data.get('manualOnly',false) && !resource.data.get('uatOnly',false) &&
-        namedStaffProfile(request.resource.data);
+        namedStaffProfile(request.resource.data) && roleIn(['admin']);
       allow update: if resource.data.get('pinIssued',false) == true && resource.data.active == true &&
         resource.data.expiresAt <= request.time && resource.data.role == request.resource.data.role &&
         only(['expiresAt']) && issuedGrant(uid, request.resource.data);

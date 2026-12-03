@@ -174,7 +174,9 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
     productId:product.id,expectedManual:true,assemblyDate:'2020-01-01',serialNumber:'',priority:'Normal'};
   // A normal Hoist Cylinder must receive and finish with no per-product approval.
   await assert.rejects(gpt.flow.createJobOrder(direct),/outside this receiving/);
+  console.log('Checking ordinary PIN Cylinder receipt without approval');
   const id=await cylinder.flow.createJobOrder(direct);
+  console.log('Ordinary PIN Cylinder receipt accepted');
   const ref=doc(cylinder.db,'jobOrders',id);
   const pending=(await getDocFromServer(ref)).data();
   assert.equal(pending.gltStatus,'Not Applicable');
@@ -188,7 +190,9 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await denied(setDoc(doc(cylinder.db,'roomApprovals',product.id),{productId:product.id,stationCodes:['TB1']}));
   const input={joId:id,stationCode:'TB-CYL',testType:'Performance',workflowVersion:0};
   await assert.rejects(operator.flow.startTest(input),/not assigned/);
+  console.log('Checking ordinary PIN Cylinder start');
   await cylinder.flow.startTest(input);
+  console.log('Checking ordinary PIN Cylinder finish');
   await cylinder.flow.submitManual({...input,workflowVersion:1,result:'GOOD',notes:''});
   const done=(await getDocFromServer(ref)).data();
   assert.equal(done.status,'Done');
