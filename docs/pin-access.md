@@ -13,9 +13,8 @@ The role PIN screen is the primary entrance on https://dynodyn-staging.pages.dev
    | enabled | boolean | false |
    | issuerUid | string | Dedicated issuer account UID |
    | sessionHours | integer | 8 (allowed range 1–24) |
-   | operatorStations | array of strings | Approved existing station codes, e.g. GLT-E, GLT-PT, D1 and TB1 after checking Workstation Master |
 
-   Use Firebase Console IAM to change these settings. The operator scope is copied into each grant on issue or renewal. For immediate removal of a station permission, deactivate the affected grants. No secrets belong in Firestore. Verify systemConfig/manualAccess.enabled is boolean true. Keep systemConfig/coreTrial under its existing owner.
+   Use Firebase Console IAM to change these settings. Register each operator browser using the station procedure below. Firestore checks the registration against the current PIN grant. No secrets belong in Firestore. Verify systemConfig/manualAccess.enabled is boolean true. Keep systemConfig/coreTrial under its existing owner.
 4. In Firestore → Rules publish the reviewed [complete rules](../firestore.rules). Keep existing indexes. The issuer can create constrained PIN grants and renew an expired, active grant for the same role. Firestore checks the UID, token provider/audience, both switches, station list, role and expiry. The issuer has no operational staff privileges. Monitoring can read workshop data and update only its own non-operational clock sample for server-aligned timers.
 
 ## Cloudflare dashboard
@@ -41,3 +40,11 @@ Confirm rules, binding, issuer UID, secrets and both Auth providers before trigg
 ## Revocation and rollback
 
 Set staff/{session UID}.active=false to revoke one grant. A user who still knows a shared PIN can sign in under a new UID. For a compromised PIN, close pinAccess.enabled immediately, rotate the affected encrypted secret, redeploy with the rotated secret and deactivate the affected active grants before reopening. Closing the switch suspends all PIN grants while named administrators and existing independently authorized devices keep their normal access. Reopening can restore previously active, unexpired grants. Sign-out clears the local Firebase session. To roll back, close the PIN switch, deactivate all PIN-issued grants, then restore the previous Pages deployment. Keep the new rules until all PIN-issued grants are deactivated; older rules predate pinIssued and its separate switch. Preserve history and the existing Core Trial configuration.
+
+## Register operator browsers by station
+
+1. On the operator's normal browser profile, choose **Register operator device** in the PIN screen and copy the displayed Firebase Auth UID. Verify the UID in staging Authentication.
+2. In Firestore Console create `operatorDevices/{uid}` with exactly one string field `stationCode`. Use one existing code from `GLT-E`, `GLT-PT`, `D1`, `D2`, `D3`, `TB-CYL`, `MB`, `TB1`, `TB2`, or `TB3`. Verify the corresponding active workstation and compatible group in Workstation Master. Repeat independently for each browser.
+3. In the same browser enter the Operator PIN. The backend creates the matching single-station staff grant. Existing shared multi-station PIN grants require an administrator to replace the old authorization before re-enrolling. Preserve the UID while an attempt is active. A browser restart keeps the UID. Signing out or clearing site data requires provisioning the new UID.
+4. Only GLT-E receives Engine orders and only GLT-PT receives Power Train orders. Supervisor and Monitoring use separate browser sessions where needed. Existing named operators and manually authorized devices also need exactly one supported station code in `staff/{uid}.stationCodes`. Retire the old `operatorStations` list in PIN configuration.
+5. Revoke a PIN operator by removing its registration or setting the staff grant inactive. Complete or resolve active work before moving a device. Use a new browser identity for reassignment. Publish the matching rules before releasing the application and function together.

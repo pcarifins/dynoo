@@ -146,7 +146,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
         </div>
 
         {/* Line Switcher */}
-        <div className="flex items-center gap-1.5 overflow-x-auto p-1 bg-slate-100 rounded-lg text-xs font-semibold">
+        {!canSubmit && <div className="flex items-center gap-1.5 overflow-x-auto p-1 bg-slate-100 rounded-lg text-xs font-semibold">
           {testStations.map((station) => (
             <button
               key={station.id}
@@ -160,7 +160,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
               {station.name}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
       {/* 4 KPI Cards (Matches Screenshot 29 and Screenshot 4) */}

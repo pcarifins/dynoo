@@ -62,9 +62,16 @@ export async function onRequestPost({request,env}) {
     if (!fields?.enabled?.booleanValue) return reply(403,'PIN access is closed.');
     const hours=Number(fields.sessionHours?.integerValue);
     if (!Number.isInteger(hours)||hours<1||hours>24) return reply(503,'Invalid session configuration.');
+    const registration=await fetch(base+'/operatorDevices/'+encodeURIComponent(uid),{headers,signal:AbortSignal.timeout(8000)});
+    if (!registration.ok && registration.status!==404) return reply(503,'Device registration could not be verified.');
+    const station=registration.ok ? (await registration.json()).fields?.stationCode?.stringValue : undefined;
+    if (role==='operator' && !['GLT-E','GLT-PT','D1','D2','D3','TB-CYL','MB','TB1','TB2','TB3'].includes(station)) {
+      return reply(403,'This browser is not registered for operator access. Ask an administrator to register its device UID.');
+    }
+    if (station && role!=='operator') return reply(403,'This browser is registered for operator access.');
     const grant={active:{booleanValue:true},manualOnly:{booleanValue:true},pinIssued:{booleanValue:true},
       role:{stringValue:role},displayName:{stringValue:'Shared '+role+' · '+uid},
-      stationCodes:role==='operator'?fields.operatorStations:{arrayValue:{}},
+      stationCodes:role==='operator'?{arrayValue:{values:[{stringValue:station}]}}:{arrayValue:{}},
       expiresAt:{timestampValue:new Date(Date.now()+hours*3600000).toISOString()}};
     const target = renew === true ? '/staff/'+encodeURIComponent(uid)+'?currentDocument.exists=true' : '/staff?documentId='+encodeURIComponent(uid);
     const saved=await fetch(base+target,{method:renew === true ? 'PATCH' : 'POST',headers,body:JSON.stringify({fields:grant}),signal:AbortSignal.timeout(8000)});

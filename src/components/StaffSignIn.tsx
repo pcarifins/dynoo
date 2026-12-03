@@ -38,8 +38,8 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
     try {
       const temporary = initializeAuth(app,{persistence:inMemoryPersistence});
       if (auth.emulatorConfig) connectAuthEmulator(temporary, auth.emulatorConfig.protocol+'://'+auth.emulatorConfig.host+':'+auth.emulatorConfig.port);
-      const user = renewRole ? auth.currentUser : (await signInAnonymously(temporary)).user;
-      if (!user?.isAnonymous) throw new Error('Sign in again to establish a workshop session.');
+      const user = role === 'operator' || renewRole ? auth.currentUser : (await signInAnonymously(temporary)).user;
+      if (!user?.isAnonymous) throw new Error('Register this browser before entering the operator PIN.');
       const response = await fetch('/api/pin',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({role,pin,renew:!!renewRole,idToken:await user.getIdToken()}),signal:AbortSignal.timeout(30000)});
       const body = await response.json().catch(() => ({}));
@@ -47,7 +47,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
         throw new Error(body.message || 'PIN service unavailable. Retry sign-in.');
       }
       await setPersistence(auth,browserLocalPersistence);
-      if (!renewRole) await updateCurrentUser(auth,user);
+      if (!renewRole && role !== 'operator') await updateCurrentUser(auth,user);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Network error. Retry sign-in.'); }
     finally { setPin(''); setSubmitting(false); await deleteApp(app); }
   }
@@ -78,9 +78,16 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
 
   return (
     <AccessPage>
+      {!named && role==='operator' && !auth.currentUser && <button type="button" disabled={submitting} onClick={async()=>{
+        setSubmitting(true);
+        try {await setPersistence(auth,browserLocalPersistence);await signInAnonymously(auth);}
+        catch {setError('Device registration failed. Check the connection and retry.');}
+        finally {setSubmitting(false);}
+      }}>Register operator device</button>}
+      {!named && auth.currentUser?.isAnonymous && role==='operator' && <p>Device UID <code className="break-all">{auth.currentUser.uid}</code></p>}
       {!named && <form className="space-y-4" onSubmit={submitPin}>
         {renewRole && <p>Session expired. Enter your PIN to continue with the same testing identity.</p>}
-        <fieldset disabled={submitting || !!renewRole}><legend>Workshop role</legend>
+        <fieldset disabled={submitting || !!renewRole || !!auth.currentUser?.isAnonymous}><legend>Workshop role</legend>
           <div className="flex flex-wrap gap-2">{['supervisor','operator','monitoring'].map(value =>
             <button type="button" key={value} aria-pressed={role===value} onClick={()=>setRole(value)}
               className={'rounded border px-3 py-2 capitalize '+(role===value?'bg-slate-900 text-white':'')}>{value}</button>)}</div>
@@ -90,7 +97,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
         <button className="rounded bg-slate-900 text-white px-4 py-2" disabled={submitting}>{submitting?'Checking access…':'Enter Workspace'}</button>
         {(error || sessionError || slow) && <p role="alert">{error || sessionError || 'Checking Firebase connectivity…'}</p>}
       </form>}
-      {renewRole && <button onClick={()=>auth.signOut()}>Sign out</button>}
+      {auth.currentUser?.isAnonymous && <button onClick={()=>auth.signOut()}>Sign out</button>}
       {!renewRole && manualStaging() && <button disabled={submitting} onClick={()=>{setNamed(!named);setError('');setPin('');}}>
         {named?'Workshop PIN sign-in':'Administrator email/password sign-in'}</button>}
       {named && <><h2 className="text-base font-semibold">Staff sign-in</h2>

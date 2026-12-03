@@ -7,18 +7,19 @@ import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
 
 interface NewJoModalProps {
+  fixedGroup: 'Engine' | 'Power Train';
 
   isOpen: boolean;
   onClose: () => void;
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
-  isOpen,
+  isOpen, fixedGroup,
   onClose,
 }) => {
   const [joNumber, setJoNumber] = useState('');
-  const [group, setGroup] = useState<'Engine' | 'Power Train'>('Engine');
-  const [componentName, setComponentName] = useState('Engine Assy');
+  const [group, setGroup] = useState<'Engine' | 'Power Train'>(fixedGroup);
+  const [componentName, setComponentName] = useState(fixedGroup==='Engine' ? 'Engine Assy' : 'Transmission');
   const [model, setModel] = useState('HD785-7');
   const [serialNumber, setSerialNumber] = useState('');
   const [priority, setPriority] = useState<'Normal' | 'Urgent'>('Normal');
@@ -41,7 +42,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
       getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
       if (!alive) return;
-      setCatalog(products.filter((entry) => entry.active) as Product[]);
+      setCatalog(products.filter((entry) => entry.active && entry.group===fixedGroup) as Product[]);
       setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
       setCore(trial.data()?.enabled === true);
       setCatalogRequired(trial.data()?.enabled !== true && config.data()?.enabled === true);
@@ -207,6 +208,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                 Component Group *
               </label>
               <select
+                disabled
                 value={group}
                 onChange={(e) => {
                   const newGrp = e.target.value as 'Engine' | 'Power Train';

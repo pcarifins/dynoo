@@ -104,7 +104,7 @@ try {
 
   const unprovisioned = await provision('unprovisioned');
   const admin = await provision('admin');
-  const operator = await provision('operator', ['GLT-E', 'D1']);
+  const operator = await provision('operator', ['GLT-E']);
   const { page: out } = await pageAt(browserOrigin);
   await login(out, unprovisioned.email);
   await out.getByRole('alert').filter({ hasText: /no active staff profile/ }).waitFor();

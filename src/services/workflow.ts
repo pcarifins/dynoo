@@ -1,3 +1,4 @@
+import { receivingGroup, testingStations } from './stationAccess';
 import { bindingId, evaluateSheet, type Sheet } from './checksheets';
 import { collection, doc, runTransaction, serverTimestamp, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
 import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../data/initialTemplates';
@@ -10,6 +11,7 @@ export function readStaffProfile(data?: DocumentData): StaffProfile | null {
       !Array.isArray(data.stationCodes) || !data.stationCodes.every((code) => typeof code === 'string')) {
     return null;
   }
+  if (data.role === 'operator' && (data.stationCodes.length !== 1 || !testingStations.includes(data.stationCodes[0]))) return null;
   return { active: true, role: data.role, displayName: data.displayName, stationCodes: data.stationCodes };
 }
 
@@ -36,7 +38,6 @@ interface GateSubmission {
 
 const gltItems = ['fuel', 'water', 'combustion', 'lubrication'] as const;
 type GltChecks = Record<typeof gltItems[number], boolean>;
-const canReceive: StaffRole[] = ['operator', 'supervisor', 'admin'];
 const canDispatch: StaffRole[] = ['supervisor', 'admin'];
 
 export function createWorkflow(db: Firestore, uid: string) {
@@ -79,7 +80,10 @@ export function createWorkflow(db: Firestore, uid: string) {
     }
 
     await runTransaction(db, async (tx) => {
-      await authorized(tx, canReceive);
+      const receiver = await authorized(tx, ['operator']);
+      if (receivingGroup(receiver.stationCodes) !== input.group) {
+        throw new Error('Receive JO at the GLT station for this component group.');
+      }
       const ref = orderRef(id);
       if ((await tx.get(ref)).exists()) throw new Error(`Job order "${id}" already exists.`);
       const manual = !input.productId && !id.startsWith('UAT-') &&

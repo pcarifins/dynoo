@@ -18,6 +18,20 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
     }
 
+    function testingStation(code) {
+      return code in ['GLT-E','GLT-PT','D1','D2','D3','TB-CYL','MB','TB1','TB2','TB3'];
+    }
+
+    function deviceStation(uid) {
+      let path = /databases/$(database)/documents/operatorDevices/$(uid);
+      return exists(path) ? get(path).data.get('stationCode','') : '';
+    }
+
+    function operatorStation(profile) {
+      return profile.stationCodes.size() == 1 && testingStation(profile.stationCodes[0]) &&
+        (!profile.get('pinIssued', false) || profile.stationCodes[0] == deviceStation(request.auth.uid));
+    }
+
     function validProfile(profile) {
       return (profile.get('manualOnly', false) == true
         ? stagingDevice() && (profile.get('pinIssued', false)
@@ -28,7 +42,8 @@ service cloud.firestore {
         : !stagingDevice()) && profile.active == true && (profile.role in ['operator', 'supervisor', 'qaMaster', 'admin'] ||
           (profile.role == 'monitoring' && stagingDevice() && profile.get('pinIssued',false))) &&
         (profile.get('uatOnly', false) != true || (profile.role in ['operator', 'supervisor'] && profile.uatExpiresAt > request.time)) &&
-        text(profile.displayName, 1, 120) && profile.stationCodes is list;
+        text(profile.displayName, 1, 120) && profile.stationCodes is list &&
+        (profile.role != 'operator' || operatorStation(profile));
     }
 
     function activeStaff() {
@@ -141,7 +156,11 @@ service cloud.firestore {
     }
 
     function orderCreation(id, data) {
-      return roleIn(['operator', 'supervisor', 'admin']) && (data.get('inspectionMode', '') == 'manual'
+      let profile = staff();
+      return workflowUser() && allowedRole(profile, ['operator']) &&
+        ((profile.stationCodes == ['GLT-E'] && data.group == 'Engine') ||
+         (profile.stationCodes == ['GLT-PT'] && data.group == 'Power Train')) &&
+        (data.get('inspectionMode', '') == 'manual'
         ? coreTrial() && !testOrder(id) && data.get('productId', null) == null
         : !('inspectionMode' in data) && (data.get('productId', null) != null || !coreTrial() || testOrder(id)) && (!stagingDevice() || data.get('productId', null) != null) && validProduct(data)) &&
         data.keys().hasOnly([
@@ -474,20 +493,24 @@ service cloud.firestore {
     match /systemConfig/pinAccess {
       allow get: if stagingDevice() || pinIssuer();
     }
+    match /operatorDevices/{uid} {
+      allow get: if pinIssuer();
+    }
     function issuedGrant(uid, d) {
       let config = pinConfig();
       return pinIssuer() && config.enabled == true && get(/databases/$(database)/documents/systemConfig/manualAccess).data.enabled == true &&
         d.keys().hasOnly(['active','pinIssued','manualOnly','role','stationCodes','displayName','expiresAt']) &&
         d.active == true && d.manualOnly == true && d.pinIssued == true && d.role in ['operator','supervisor','monitoring'] &&
         d.displayName == 'Shared ' + d.role + ' · ' + uid && d.stationCodes is list &&
-        d.stationCodes == (d.role == 'operator' ? config.operatorStations : []) &&
+        (d.role == 'operator' ? testingStation(deviceStation(uid)) && d.stationCodes == [deviceStation(uid)] :
+          deviceStation(uid) == '' && d.stationCodes == []) &&
         config.sessionHours is int && config.sessionHours >= 1 && config.sessionHours <= 24 &&
         d.expiresAt is timestamp && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(config.sessionHours, 'h');
     }
     match /staff/{uid} {
       allow update: if resource.data.get('pinIssued',false) == true && resource.data.active == true &&
         resource.data.expiresAt <= request.time && resource.data.role == request.resource.data.role &&
-        only(['stationCodes','expiresAt']) && issuedGrant(uid, request.resource.data);
+        only(['expiresAt']) && issuedGrant(uid, request.resource.data);
       allow create: if issuedGrant(uid,request.resource.data);
       allow get: if workflowUser() && request.auth.uid == uid;
     }

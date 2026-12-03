@@ -27,7 +27,7 @@ const clients = [];
 const password = 'Emulator-fixture-972-wT6';
 const goodChecks = { fuel: true, water: true, combustion: true, lubrication: true };
 const performanceTemplate = INITIAL_CHECKSHETS.find((entry) => entry.categoryKey === 'engine_assy');
-let visitor, unprovisioned, inactive, anonymous, admin, qaMaster, supervisor, operator, otherOperator;
+let visitor, unprovisioned, inactive, anonymous, admin, qaMaster, supervisor, operator, otherOperator, dynoOperator, otherDyno;
 
 function requireEmulators() {
   if (process.env.GCLOUD_PROJECT !== projectId || process.env.FIRESTORE_EMULATOR_HOST !== firestoreAddress ||
@@ -106,9 +106,11 @@ before(async () => {
   [unprovisioned, inactive, anonymous, admin, qaMaster, supervisor, operator, otherOperator] = await Promise.all([
     client('unprovisioned'), client('inactive', 'operator', ['GLT-E'], false),
     client('anonymous', 'admin'), client('admin', 'admin'), client('qaMaster', 'qaMaster'),
-    client('supervisor', 'supervisor'), client('operator', 'operator', ['GLT-E', 'D1']),
-    client('otherOperator', 'operator', ['GLT-E', 'D2', 'GLT-PT']),
+    client('supervisor', 'supervisor'), client('operator', 'operator', ['GLT-E']),
+    client('otherOperator', 'operator', ['GLT-E']),
   ]);
+  dynoOperator=await client('dyno-operator','operator',['D1']);
+  otherDyno=await client('other-dyno','operator',['D2']);
 }, { timeout: 20000 });
 
 after(async () => {
@@ -179,7 +181,7 @@ test('concurrent JO registrations normalize the key and preserve the winning rec
   const id = idFor('DUPLICATE');
   const races = await Promise.allSettled([
     operator.workflow.createJobOrder(registration(id)),
-    supervisor.workflow.createJobOrder({ ...registration(` ${id.toLowerCase()} `), serialNumber: 'SERIAL-02' }),
+    otherOperator.workflow.createJobOrder({ ...registration(` ${id.toLowerCase()} `), serialNumber: 'SERIAL-02' }),
   ]);
   assert.equal((races.filter((result) => result.status === 'fulfilled')).length, 1);
   assert.match(races.find((result) => result.status === 'rejected').reason.message, /already exists/);
@@ -204,7 +206,7 @@ test('only a valid GLT transition and one immutable attempt survive a two-client
     status: 'In Performance', gltStatus: 'GOOD', workflowVersion: 1, updatedAt: serverTimestamp(),
   }));
   await assert.rejects(operator.workflow.submitGltInspection(glt(id, 0)), /Start this test/);
-  await assert.rejects(startGlt(id, 0, otherOperator, 'GLT-PT'), /incompatible/);
+  await assert.rejects(startGlt(id, 0, otherOperator, 'GLT-PT'), /assigned/);
   await assert.rejects(startGlt(id, 0, supervisor), /role/);
   const starts = await Promise.allSettled([startGlt(id, 0), startGlt(id, 0, otherOperator)]);
   assert.equal(starts.filter((entry) => entry.status === 'fulfilled').length, 1);
@@ -303,24 +305,24 @@ test('Performance requires a supervisor-assigned compatible station and can comp
     joId: id, workflowVersion: 2, stationCode: 'D1', measurements, overallResult: 'GOOD', notes: '',
     templateId: performanceTemplate.id, templateVersion: performanceTemplate.version,
   };
-  await assert.rejects(operator.workflow.submitPerformanceTest(submission), /assigned/);
+  await assert.rejects(dynoOperator.workflow.submitPerformanceTest(submission), /assigned/);
   await assert.rejects(operator.workflow.allocateWorkstation(allocate), /role/);
   await assert.rejects(supervisor.workflow.allocateWorkstation({ ...allocate, stationCode: 'TB1' }), /incompatible/);
   await supervisor.workflow.allocateWorkstation(allocate);
-  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 3 }), /not assigned/);
-  await assert.rejects(otherOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 3, stationCode: 'D2' }), /assigned/);
+  await assert.rejects(otherDyno.workflow.submitPerformanceTest({ ...submission, workflowVersion: 3 }), /not assigned/);
+  await assert.rejects(otherDyno.workflow.submitPerformanceTest({ ...submission, workflowVersion: 3, stationCode: 'D2' }), /assigned/);
   const failedMeasurements = { ...measurements, [items[0].id]: { value: -1, result: 'NG' } };
-  assert.throws(() => operator.workflow.submitPerformanceTest({ ...submission, measurements: failedMeasurements }), /cannot be submitted as GOOD/);
-  const start = (workflowVersion) => operator.workflow.startTest({ joId: id, stationCode: 'D1', testType: 'Performance', workflowVersion });
+  assert.throws(() => dynoOperator.workflow.submitPerformanceTest({ ...submission, measurements: failedMeasurements }), /cannot be submitted as GOOD/);
+  const start = (workflowVersion) => dynoOperator.workflow.startTest({ joId: id, stationCode: 'D1', testType: 'Performance', workflowVersion });
   await start(3);
   await assert.rejects(supervisor.workflow.allocateWorkstation({ ...allocate, workflowVersion: 4 }), /already started/);
-  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4, overallResult: 'NG', measurements: failedMeasurements });
+  await dynoOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 4, overallResult: 'NG', measurements: failedMeasurements });
   const failed = await job(id);
   assert.equal(failed.status, 'Retest Review');
   await supervisor.workflow.authorizeRetest({ workflowVersion: 5, joId: id, correctiveAction: 'Corrected fault' });
   await start(6);
-  await operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 7 });
-  await assert.rejects(operator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 7 }), /changed/);
+  await dynoOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 7 });
+  await assert.rejects(dynoOperator.workflow.submitPerformanceTest({ ...submission, workflowVersion: 7 }), /changed/);
   const completed = await job(id);
   assert.equal(completed.status, 'Done');
   assert.ok(completed.completedAt instanceof Timestamp);
@@ -441,7 +443,8 @@ test('staging UAT gate rejects other projects, origins and disabled builds', () 
 
 test('isolated UAT actors run two real workflows and cannot access operational orders', async () => {
   const plan = stationPlan(INITIAL_WORKSTATIONS);
-  const glt = await client('uat-glt', 'operator', plan.glt, true, true);
+  const glt = await client('uat-glt', 'operator', [plan.glt[0]], true, true);
+  const gltPowerTrain=await client('uat-glt-pt','operator',[plan.glt[1]],true,true);
   const dyno = await client('uat-dyno', 'operator', plan.dyno, true, true);
   const bench = await client('uat-bench', 'operator', plan.bench, true, true);
   const reviewer = await client('uat-supervisor', 'supervisor', [], true, true);
@@ -456,10 +459,10 @@ test('isolated UAT actors run two real workflows and cannot access operational o
   await denied(operator.workflow.createJobOrder(registration(idFor('NORMAL-STAFF').replace('PH1-', 'UAT-'))));
   await denied(glt.workflow.createJobOrder(registration(idFor('NORMAL-JO'))));
   await denied(getDocsFromServer(collection(glt.db, 'jobOrders')));
-  const expired = await client('uat-expired', 'operator', plan.glt, true, true, Date.now() - 1000);
+  const expired = await client('uat-expired', 'operator', [plan.glt[0]], true, true, Date.now() - 1000);
   await denied(expired.workflow.createJobOrder(registration(idFor('EXPIRED').replace('PH1-', 'UAT-'))));
   const results = [];
-  await runScenarios(admin.db, { glt, dyno, bench, supervisor: reviewer }, INITIAL_WORKSTATIONS, INITIAL_CHECKSHETS,
+  await runScenarios(admin.db, { glt, gltPowerTrain, dyno, bench, supervisor: reviewer }, INITIAL_WORKSTATIONS, INITIAL_CHECKSHETS,
     (row) => results.push(row));
   assert.deepEqual(results.filter((row) => row.outcome === 'FAIL'), []);
   assert.equal(results.length, 28);
@@ -472,9 +475,9 @@ test('account preflight distinguishes role, station grants, profile type and ser
   const plan = stationPlan(INITIAL_WORKSTATIONS);
   assert.deepEqual(plan, { glt: ['GLT-E', 'GLT-PT'], dyno: ['D1'], bench: ['TB1'], supervisor: [] });
   assert.deepEqual(stationPlan([...INITIAL_WORKSTATIONS].reverse()), plan);
-  const valid = await client('verify-glt', 'operator', plan.glt, true, true);
-  const expired = await client('verify-expired', 'operator', plan.glt, true, true, Date.now() - 1000);
-  const check = (actor, asRole = 'glt', required = plan.glt) =>
+  const valid = await client('verify-glt', 'operator', [plan.glt[0]], true, true);
+  const expired = await client('verify-expired', 'operator', [plan.glt[0]], true, true, Date.now() - 1000);
+  const check = (actor, asRole = 'glt', required = [plan.glt[0]]) =>
     verifyUatProfile(actor.db, actor.uid, asRole, required, plan.glt[0]);
   assert.ok(await check(valid) instanceof Timestamp);
   await assert.rejects(check(valid, 'supervisor', []), /role must be supervisor/);
@@ -614,12 +617,13 @@ test('published digital revisions pin active runs and both UAT tracks use approv
   assert.ok(activation.ok, await activation.text());
   await denied(operator.workflow.createJobOrder(registration(idFor('MISSING-PRODUCT'))));
   const plan = stationPlan(INITIAL_WORKSTATIONS);
-  const glt = await client('digital-uat-glt', 'operator', plan.glt, true, true);
+  const glt = await client('digital-uat-glt', 'operator', [plan.glt[0]], true, true);
+  const gltPowerTrain=await client('digital-uat-glt-pt','operator',[plan.glt[1]],true,true);
   const dyno = await client('digital-uat-dyno', 'operator', plan.dyno, true, true);
   const benchClient = await client('digital-uat-bench', 'operator', plan.bench, true, true);
   const reviewer = await client('digital-uat-supervisor', 'supervisor', [], true, true);
   const results = [];
-  await runScenarios(admin.db, { glt, dyno, bench: benchClient, supervisor: reviewer }, INITIAL_WORKSTATIONS,
+  await runScenarios(admin.db, { glt, gltPowerTrain, dyno, bench: benchClient, supervisor: reviewer }, INITIAL_WORKSTATIONS,
     INITIAL_CHECKSHETS, (row) => results.push(row), true);
   assert.deepEqual(results.filter((row) => row.outcome === 'FAIL'), []);
   assert.equal(results.length, 28);
@@ -678,7 +682,8 @@ test('certificate reads completed approved first-pass and retest attempts with s
     await operator.workflow.createJobOrder({ ...registration(id), productId, componentName: product.component, model: product.unitModel });
     const test = async (testType, stationCode, workflowVersion, ng = false) => {
       const input = { joId: id, testType, stationCode, workflowVersion };
-      await operator.workflow.startTest(input);
+      const tester = testType === 'GLT' ? operator : dynoOperator;
+      await tester.workflow.startTest(input);
       const revisionId = (await job(id)).activeTest.sheetRevisionId;
       const sheet = await read(admin.db, 'sheetRevisions', revisionId);
       const answers = Object.fromEntries(sheet.fields.map((field) => [field.id,
@@ -687,7 +692,7 @@ test('certificate reads completed approved first-pass and retest attempts with s
         const field = sheet.fields.find((candidate) => candidate.kind === 'number' || candidate.kind === 'judgment');
         answers[field.id] = field.kind === 'judgment' ? 'NG' : field.min !== null ? field.min - 1 : field.max + 1;
       }
-      await operator.workflow.submitDigital({ ...input, workflowVersion: workflowVersion + 1, revisionId, answers, notes: 'Local verification' });
+      await tester.workflow.submitDigital({ ...input, workflowVersion: workflowVersion + 1, revisionId, answers, notes: 'Local verification' });
     };
     await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, id), /completed/);
     await test('GLT', 'GLT-E', 0, gltRetest);
@@ -747,4 +752,14 @@ test('enabling the Core Trial switch outside the staging project cannot authoriz
   } finally {
     assert.ok((await fetch(url,{method:'DELETE',headers})).ok);
   }
+});
+
+test('receiving requires the matching GLT station in both service and rules', async () => {
+  await assert.rejects(supervisor.workflow.createJobOrder(registration(idFor('SPV-RECEIVE'))), /role/);
+  await assert.rejects(dynoOperator.workflow.createJobOrder(registration(idFor('DYNO-RECEIVE'))), /GLT station/);
+  await assert.rejects(operator.workflow.createJobOrder({...registration(idFor('WRONG-GROUP')),group:'Power Train'}), /GLT station/);
+  const original=await job(await operator.workflow.createJobOrder(registration(idFor('MATCHING-GLT'))));
+  const id=idFor('DIRECT-BYPASS');
+  await denied(setDoc(doc(dynoOperator.db,'jobOrders',id),{...original,id,joNumber:id,createdBy:dynoOperator.uid,
+    receiveDate:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
 });

@@ -86,7 +86,7 @@ try {
   await page.getByRole('button',{name:'Register Job Order'}).click();
   await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
   await page.getByRole('button',{name:'My Workstation'}).click();
-  await page.getByLabel('Authorized workstation').selectOption('GLT-E');
+  assert.equal(await page.getByLabel('Authorized workstation').count(),0);
   await page.getByText('WORKSHOP-UI',{exact:true}).locator('../..').getByRole('button',{name:'Start GLT'}).click();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'My Workstation'}).click();

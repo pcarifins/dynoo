@@ -19,8 +19,7 @@ export async function pinHarness() {
   const post=async(method,body)=>(await fetch(auth+method+'?key=demo-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
   const issuer=await post('signUp',{email:env.PIN_ISSUER_EMAIL,password:env.PIN_ISSUER_PASSWORD,returnSecureToken:true});
   assert.ok(issuer.localId);
-  const fields={enabled:{booleanValue:true},issuerUid:{stringValue:issuer.localId},sessionHours:{integerValue:'8'},
-    operatorStations:{arrayValue:{values:['D1','GLT-E','GLT-PT','TB1'].map(stringValue=>({stringValue}))}}};
+  const fields={enabled:{booleanValue:true},issuerUid:{stringValue:issuer.localId},sessionHours:{integerValue:'8'}};
   async function write(path,fields){
     const response=await fetch(base+'/'+path,{method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({fields})});
     assert.ok(response.ok,await response.text());

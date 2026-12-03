@@ -44,12 +44,14 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
  try {
   const admin = await actor(true);
   let operator = await actor(), supervisor = await actor();
+  const dyno=await actor();
+  await grant(dyno,'operator',['D1']);
   await grant(admin,'admin');
   await admin.flow.initializeMasterData();
   const list = () => getDocsFromServer(collection(operator.db,'workstations'));
   await denied(list());
   await denied(setDoc(doc(operator.db,'staff',operator.uid),{active:true, role:'admin'}));
-  await grant(operator,'operator',['GLT-E','D1']); await grant(supervisor,'supervisor');
+  await grant(operator,'operator',['GLT-E']); await grant(supervisor,'supervisor');
   await denied(list());
   await write('systemConfig/manualAccess',{enabled:{booleanValue:true}});
   await list();
@@ -64,8 +66,9 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   let version=0;
   const finish = async (testType,stationCode,result) => {
     const input={joId,testType,stationCode,workflowVersion:version++};
-    await operator.flow.startTest(input);
-    await operator.flow.submitDigital({...input, workflowVersion:version++,revisionId:'test-engine--'+testType+'--1',answers:{observation:result,...(testType==='Performance'?Object.fromEntries(Array.from({length:7},(_,i)=>['reading'+(i+1),1])):{})},notes:'Manual session test'});
+    const tester=testType==='GLT'?operator:dyno;
+    await tester.flow.startTest(input);
+    await tester.flow.submitDigital({...input, workflowVersion:version++,revisionId:'test-engine--'+testType+'--1',answers:{observation:result,...(testType==='Performance'?Object.fromEntries(Array.from({length:7},(_,i)=>['reading'+(i+1),1])):{})},notes:'Manual session test'});
   };
   await finish('GLT','GLT-E','GOOD');
   await supervisor.flow.allocateWorkstation({joId,workflowVersion:version++,stationCode:'D1',queueOrder:1});
@@ -76,19 +79,29 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await write('systemConfig/coreTrial',{enabled:{booleanValue:true}});
   const harness=await pinHarness();
   operator=await actor(); supervisor=await actor();
-  for(const [role,client] of [['operator',operator],['supervisor',supervisor]]) {
+  const gpt=await actor(), pinDyno=await actor(), bench=await actor();
+  for(const [client,stationCode] of [[operator,'GLT-E'],[gpt,'GLT-PT'],[pinDyno,'D1'],[bench,'TB1']]) {
+    await harness.write('operatorDevices/'+client.uid,{stationCode:{stringValue:stationCode}});
+  }
+  for(const [role,client] of [['operator',operator],['operator',gpt],['operator',pinDyno],['operator',bench],['supervisor',supervisor]]) {
     const response=await harness.invoke({role,pin:harness.env['PIN_'+role.toUpperCase()],idToken:await client.user.getIdToken()});
     assert.equal(response.status,200,await response.text());
   }
   for (const [group,joId,glt,station] of [['Engine','ACTUAL-123','GLT-E','D1'],['Power Train','DUMMY-456','GLT-PT','TB1']]) {
     const order={group,joNumber:joId,model:'Trial',componentName:group,serialNumber:'',priority:'Normal'};
-    await operator.flow.createJobOrder(order);
-    await assert.rejects(operator.flow.createJobOrder(order),/already exists/);
+    const receiver=glt==='GLT-E'?operator:gpt;
+    const tester=station==='D1'?pinDyno:bench;
+    await assert.rejects(supervisor.flow.createJobOrder(order),/role/);
+    await assert.rejects(tester.flow.createJobOrder(order),/GLT station/);
+    await assert.rejects((glt==='GLT-E'?gpt:operator).flow.createJobOrder(order),/GLT station/);
+    await receiver.flow.createJobOrder(order);
+    await assert.rejects(receiver.flow.createJobOrder(order),/already exists/);
     let version=0;
     async function run(testType,stationCode,result) {
       const input={joId,testType,stationCode};
-      await operator.flow.startTest({...input,workflowVersion:version++});
-      await operator.flow.submitManual({...input,workflowVersion:version++,result,notes:'Observed trial result'});
+      const currentTester=testType==='GLT'?receiver:tester;
+      await currentTester.flow.startTest({...input,workflowVersion:version++});
+      await currentTester.flow.submitManual({...input,workflowVersion:version++,result,notes:'Observed trial result'});
     }
     if(group==='Power Train'){
       await run('GLT',glt,'NG');

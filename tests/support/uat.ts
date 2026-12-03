@@ -50,7 +50,7 @@ async function rejected(operation: Promise<unknown>, matches: (error: unknown) =
   throw new Error('Unexpectedly accepted an operation that should have been rejected.');
 }
 
-export async function runScenarios(admin: Firestore, users: Record<Actor, Session>, stations: Workstation[],
+export async function runScenarios(admin: Firestore, users: Record<Actor | 'gltPowerTrain', Session>, stations: Workstation[],
   templates: ChecksheetTemplate[], emit: (result: Result) => void, digital = false) {
   const plan = stationPlan(stations);
   const products = digital ? await listCatalog(admin, 'catalogProducts') as Product[] : [];
@@ -60,7 +60,7 @@ export async function runScenarios(admin: Firestore, users: Record<Actor, Sessio
     const isDyno = actor === 'dyno';
     const group: 'Engine' | 'Power Train' = isDyno ? 'Engine' : 'Power Train';
     const template = templates.find((item) => item.group === group && item.categoryKey === (isDyno ? 'engine_assy' : 'transmission'));
-    const glt = users.glt.flow;
+    const glt = (isDyno ? users.glt : users.gltPowerTrain).flow;
     const supervisor = users.supervisor.flow;
     const performance = users[actor].flow;
     const stationCode = plan[actor][0];
