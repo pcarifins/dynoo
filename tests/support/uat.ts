@@ -157,7 +157,7 @@ export async function runScenarios(admin: Firestore, users: Record<Actor | 'gltP
       const ng = history.find((attempt) => attempt.testType === 'Performance' && attempt.overallResult === 'NG');
       const retest = history.find((attempt) => attempt.testType === 'Performance' && attempt.overallResult === 'GOOD');
       ensure(job?.status === 'Done' && history.length === 3 && initial && ng && retest, 'Expected one GLT and two Performance attempts.');
-      ensure(initial.operatorUid === users.glt.uid && ng.operatorUid === users[actor].uid && retest.operatorUid === users[actor].uid &&
+      ensure(initial.operatorUid === (isDyno ? users.glt : users.gltPowerTrain).uid && ng.operatorUid === users[actor].uid && retest.operatorUid === users[actor].uid &&
         initial.overallResult === 'GOOD' && retest.retest.authorizedByUid === users.supervisor.uid &&
         retest.retest.previousAttemptId === ng.id && retest.retest.previousFinishedAt.isEqual(ng.finishedAt) &&
         initial.finishedAt.isEqual(job.gltFinishDate) && retest.finishedAt.isEqual(job.completedAt), 'Saved attempt links or identities differ.');

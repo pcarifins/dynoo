@@ -716,7 +716,7 @@ test('certificate reads completed approved first-pass and retest attempts with s
     if (gltRetest) assert.equal(result.history.find((attempt) => attempt.retest)?.retest.authorizedByUid, supervisor.uid);
     assert.equal(result.final.id, (await job(id)).lastAttemptId);
     assert.equal(result.final.sheetRevisionId, result.sheet.id);
-    assert.equal(result.final.operatorUid, operator.uid);
+    assert.equal(result.final.operatorUid, dynoOperator.uid);
     assert.ok(result.leadTimeMs >= 0);
     return result;
   }
@@ -758,7 +758,9 @@ test('receiving requires the matching GLT station in both service and rules', as
   await assert.rejects(supervisor.workflow.createJobOrder(registration(idFor('SPV-RECEIVE'))), /role/);
   await assert.rejects(dynoOperator.workflow.createJobOrder(registration(idFor('DYNO-RECEIVE'))), /GLT station/);
   await assert.rejects(operator.workflow.createJobOrder({...registration(idFor('WRONG-GROUP')),group:'Power Train'}), /GLT station/);
-  const original=await job(await operator.workflow.createJobOrder(registration(idFor('MATCHING-GLT'))));
+  const productId = 'pm-engine-hd7857-engineassy';
+  const product = await read(admin.db, 'catalogProducts', productId);
+  const original=await job(await operator.workflow.createJobOrder({ ...registration(idFor('MATCHING-GLT')), productId, componentName: product.component, model: product.unitModel }));
   const id=idFor('DIRECT-BYPASS');
   await denied(setDoc(doc(dynoOperator.db,'jobOrders',id),{...original,id,joNumber:id,createdBy:dynoOperator.uid,
     receiveDate:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
