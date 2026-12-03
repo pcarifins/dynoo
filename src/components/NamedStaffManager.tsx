@@ -4,6 +4,7 @@ import {initializeAuth,inMemoryPersistence,connectAuthEmulator,createUserWithEma
 import {collection,doc,onSnapshot,runTransaction,updateDoc,type DocumentData} from 'firebase/firestore';
 import {getFirebase} from '../services/firebase';
 import {testingStations} from '../services/stationAccess';
+import {BulkStaffSetup} from './BulkStaffSetup';
 import type {StaffRole} from '../types';
 
 export function NamedStaffManager(){
@@ -12,6 +13,7 @@ export function NamedStaffManager(){
   const [stations,setStations]=useState<string[]>([]);const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');const [error,setError]=useState('');
   const [rows,setRows]=useState<DocumentData[]>([]);
+  const [bulkBusy,setBulkBusy]=useState(false);
   useEffect(()=>{
     const {db}=getFirebase();
     return onSnapshot(collection(db,'staff'),{includeMetadataChanges:true},snap=>{
@@ -52,9 +54,9 @@ export function NamedStaffManager(){
     finally{setBusy(false);}
   }
   return <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-    <h2 className="text-lg font-bold text-[#102b49]">Provision named staff once</h2>
+    <h2 className="text-lg font-bold text-slate-900">Provision named staff once</h2>
     <p className="text-sm text-slate-600">No browser registration. Authorize the workstations this person may operate. Existing historical identities are preserved. Use an individual staff account, not a shared administrator.</p>
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} className="space-y-3"><fieldset disabled={busy||bulkBusy} className="space-y-3">
       <label className="block text-sm">Display name<input className="block w-full rounded border p-2" value={name} required maxLength={120} onChange={e=>setName(e.target.value)}/></label>
       <label className="block text-sm">Existing Auth UID (optional, for recovery)<input className="block w-full rounded border p-2" value={existingUid} onChange={e=>setExistingUid(e.target.value)}/></label>
       {!existingUid.trim()&&<div className="grid sm:grid-cols-2 gap-2"><label className="block text-sm">Staff email<input type="email" required className="block w-full rounded border p-2" value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm">Initial password<input type="password" autoComplete="new-password" required minLength={8} className="block w-full rounded border p-2" value={password} onChange={e=>setPassword(e.target.value)}/></label></div>}
@@ -64,10 +66,11 @@ export function NamedStaffManager(){
       {role==='operator'&&<fieldset className="grid grid-cols-2 sm:grid-cols-5 gap-2"><legend>Authorized workstations</legend>
         {testingStations.map(code=><label key={code} className="rounded border bg-white p-2 text-sm"><input type="checkbox" checked={stations.includes(code)} onChange={e=>setStations(old=>e.target.checked?[...old,code]:old.filter(s=>s!==code))}/> {code}</label>)}
       </fieldset>}
-      <button disabled={busy} className="rounded-lg bg-[#102b49] text-white px-4 py-2 disabled:opacity-50">{busy?'Provisioning…':'Create named staff access'}</button>
-    </form>
+      <button disabled={busy} className="rounded-lg bg-slate-900 text-white px-4 py-2 disabled:opacity-50">{busy?'Provisioning…':'Create named staff access'}</button>
+    </fieldset></form>
+    <BulkStaffSetup disabled={busy} onBusyChange={setBulkBusy}/>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{message&&<p role="status" className="text-sm text-emerald-700">{message}</p>}
     <h3 className="font-semibold pt-3 border-t">Named staff</h3>
-    {rows.map(row=><div key={row.uid} className="flex flex-wrap items-center gap-2 rounded-lg bg-white border p-3 text-sm"><div className="flex-1"><b>{row.displayName}</b><p>{row.role} · {row.active?'Active':'Inactive'}</p><p>{Array.isArray(row.stationCodes)?row.stationCodes.join(', '):''}</p></div>{row.role!=='admin'&&<button className="rounded border px-3 py-1" disabled={busy} onClick={()=>void toggle(row)}>{row.active?'Deactivate':'Restore'}</button>}</div>)}
+    {rows.map(row=><div key={row.uid} className="flex flex-wrap items-center gap-2 rounded-lg bg-white border p-3 text-sm"><div className="flex-1"><b>{row.displayName}</b><p>{row.role} · {row.active?'Active':'Inactive'}</p><p>{Array.isArray(row.stationCodes)?row.stationCodes.join(', '):''}</p></div>{row.role!=='admin'&&<button className="rounded border px-3 py-1" disabled={busy||bulkBusy} onClick={()=>void toggle(row)}>{row.active?'Deactivate':'Restore'}</button>}</div>)}
   </section>;
 }

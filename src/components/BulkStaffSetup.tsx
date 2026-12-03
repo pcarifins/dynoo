@@ -1,0 +1,71 @@
+import {useState} from 'react';
+import {initializeApp,deleteApp} from 'firebase/app';
+import {initializeAuth,inMemoryPersistence,connectAuthEmulator,createUserWithEmailAndPassword} from 'firebase/auth';
+import {doc,runTransaction} from 'firebase/firestore';
+import {getFirebase} from '../services/firebase';
+import {bulkHeader,parseStaffRoster,initialStaffPassword,type BulkStaffRow} from '../services/bulkStaff';
+
+type Result=BulkStaffRow&{status:'Created'|'Failed';uid?:string;password?:string;error?:string};
+
+export function BulkStaffSetup({disabled,onBusyChange}:{disabled:boolean;onBusyChange:(busy:boolean)=>void}){
+  const [raw,setRaw]=useState('');const [plan,setPlan]=useState<BulkStaffRow[]>([]);
+  const [results,setResults]=useState<Result[]>([]);const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');const [progress,setProgress]=useState(0);
+  function preview(){
+    setError('');setPlan([]);
+    try{setPlan(parseStaffRoster(raw));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
+  }
+  async function provision(){
+    if(!plan.length||busy||disabled)return;
+    if(!window.confirm('Create '+plan.length+' named staff accounts with these exact roles and station permissions? Existing accounts will not be overwritten.'))return;
+    setBusy(true);onBusyChange(true);setError('');setResults([]);setProgress(0);
+    const {auth,db}=getFirebase();
+    let secondary:ReturnType<typeof initializeApp>|undefined;
+    try{
+      secondary=initializeApp(auth.app.options,'bulk-staff-'+crypto.randomUUID());
+      const temporary=initializeAuth(secondary,{persistence:inMemoryPersistence});
+      if(auth.emulatorConfig)connectAuthEmulator(temporary,auth.emulatorConfig.protocol+'://'+auth.emulatorConfig.host+':'+auth.emulatorConfig.port);
+      for(const row of plan){
+        let uid:string|undefined;
+        const password=initialStaffPassword();
+        try{
+          uid=(await createUserWithEmailAndPassword(temporary,row.email,password)).user.uid;
+          if(uid===auth.currentUser?.uid)throw Error('Cannot replace administrator profile.');
+          const target=doc(db,'staff',uid);
+          await runTransaction(db,async tx=>{
+            if((await tx.get(target)).exists())throw Error('Staff profile exists; not overwritten.');
+            tx.set(target,{active:true,displayName:row.name,role:row.role,stationCodes:row.stationCodes});
+          });
+          setResults(old=>[...old,{...row,uid,status:'Created',password}]);
+        }catch(cause){
+          const code=(cause as {code?:string}).code??'';
+          const reason=code==='auth/email-already-in-use'?'Existing Auth email; unchanged.':
+            code==='auth/too-many-requests'?'Firebase rate limit. Remaining rows not attempted.':
+            cause instanceof Error?cause.message:String(cause);
+          setResults(old=>[...old,{...row,uid,status:'Failed',error:reason}]);
+          if(code==='auth/too-many-requests'||code==='permission-denied'||code==='auth/network-request-failed'){setError(reason+' Review results before retrying.');break;}
+        }finally{setProgress(n=>n+1);}
+      }
+    }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
+    finally{setBusy(false);onBusyChange(false);setPlan([]);if(secondary)await deleteApp(secondary);}
+  }
+  return <section className="rounded-xl border bg-white p-4 space-y-3">
+    <h3 className="font-bold text-slate-900">Bulk Staff Setup</h3>
+    <p className="text-sm text-slate-600">Copy four columns from Excel, including the header if available. One row per real staff member. Role: operator, supervisor, qaMaster or monitoring. Separate operator station codes with semicolons. Leave stations empty for other roles.</p>
+    <button type="button" className="rounded border px-3 py-2 text-sm" disabled={busy||disabled} onClick={async()=>{try{await navigator.clipboard.writeText(bulkHeader);}catch{setError('Clipboard unavailable. Copy the column labels manually.');}}}>Copy Excel header</button>
+    <label className="block text-sm">Paste staff roster
+      <textarea className="block w-full h-32 mt-1 rounded border p-2 text-sm font-mono" value={raw} disabled={busy||disabled||results.some(r=>r.password)} placeholder={bulkHeader} onChange={e=>{setRaw(e.target.value);setPlan([]);setError('');}}/>
+    </label>
+    <button type="button" className="rounded border px-3 py-2 text-sm" disabled={busy||disabled||results.some(r=>r.password)} onClick={preview}>Validate roster</button>
+    {!!plan.length&&<div className="space-y-2"><p className="text-sm font-semibold">{plan.length} valid rows · Review before creating</p><div className="overflow-auto max-h-72"><table className="w-full text-xs text-left"><thead><tr>{['Staff','Email','Role','Workstations'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{plan.map(r=><tr key={r.email} className="border-t"><td className="p-2">{r.name}</td><td className="p-2">{r.email}</td><td className="p-2">{r.role}</td><td className="p-2">{r.stationCodes.join(', ')||'—'}</td></tr>)}</tbody></table></div>
+      <button type="button" className="rounded-lg bg-slate-900 text-white px-4 py-2 disabled:opacity-50" disabled={busy||disabled} onClick={()=>void provision()}>Create {plan.length} staff accounts</button>
+    </div>}
+    {busy&&<p role="status" className="text-sm">Processed {progress} / {plan.length}</p>}
+    {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
+    {!!results.length&&<div className="space-y-2"><p className="font-semibold text-sm">{results.filter(r=>r.status==='Created').length} created · {results.filter(r=>r.status==='Failed').length} failed</p>
+      <p className="text-xs text-slate-600">Passwords are available only in this page session. Copy each privately for the correct staff member, or have staff use Forgot password with their real email. No credentials are written to the database. Failed rows with Auth UID can be recovered in the individual form.</p>
+      {results.map(r=><div key={r.email} className="border rounded p-2 text-sm flex flex-wrap gap-2 items-center"><div className="flex-1"><b>{r.name}</b><p>{r.email} · {r.status}</p>{r.error&&<p className="text-red-700">{r.error}{r.uid?' · Auth UID: '+r.uid:''}</p>}</div>{r.password&&<button type="button" className="rounded border px-3 py-1" onClick={async()=>{try{await navigator.clipboard.writeText(r.password!);}catch{setError('Clipboard unavailable. Use Forgot password with the staff email.');}}}>Copy initial password</button>}</div>)}
+      <button type="button" disabled={busy} className="rounded border px-3 py-2 text-sm" onClick={()=>{if(window.confirm('Clear all result details and initial passwords? Accounts remain active.')){setResults([]);setRaw('');setError('');}}}>Clear results and passwords</button>
+    </div>}
+  </section>;
+}

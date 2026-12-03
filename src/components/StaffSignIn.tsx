@@ -1,14 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { initializeApp, deleteApp } from 'firebase/app';
-import { initializeAuth, inMemoryPersistence, updateCurrentUser, connectAuthEmulator, browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { initializeAuth, inMemoryPersistence, updateCurrentUser, connectAuthEmulator, browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, sendPasswordResetEmail, type Auth } from 'firebase/auth';
 import { manualStaging } from '../services/deployment';
 import { connectionDeadline } from '../services/connection';
 
 export function AccessPage({ children }: { children: ReactNode }) {
   return (
-    <main className="min-h-screen grid place-items-center bg-[#102b49] p-4 text-slate-900">
+    <main className="min-h-screen grid place-items-center bg-slate-50 p-4 text-slate-900">
       <section className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-7 shadow-sm space-y-4">
-        <div className="border-b border-slate-200 pb-4"><p className="text-xs font-bold tracking-widest text-slate-500 uppercase">QA · Workshop control</p><h1 className="text-3xl font-extrabold text-[#102b49]">DynoDyn <span className="text-amber-600">V2.1</span></h1><p className="text-sm text-slate-600">Quality inspection and testing workspace</p></div>
+        <div className="border-b border-slate-200 pb-4"><p className="text-xs font-bold tracking-widest text-slate-500 uppercase">QA · Workshop control</p><h1 className="text-3xl font-extrabold text-slate-900">DynoDyn <span className="text-slate-500">V2.1</span></h1><p className="text-sm text-slate-600">Quality inspection and testing workspace</p></div>
         {children}
       </section>
     </main>
@@ -25,6 +25,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [slow, setSlow] = useState(false);
+  const [resetMessage,setResetMessage]=useState('');
 
   useEffect(() => {
     if (!submitting) return;
@@ -121,6 +122,13 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
         <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
+        <button type="button" disabled={submitting||!email.trim()} className="block text-sm underline text-slate-600" onClick={async()=>{
+          setSubmitting(true);setError('');setResetMessage('');
+          try{await sendPasswordResetEmail(auth,email.trim());setResetMessage('If the address belongs to an account, check your inbox for password reset instructions.');}
+          catch(cause){const code=(cause as {code?:string}).code;setResetMessage(code==='auth/user-not-found'?'If the address belongs to an account, check your inbox for password reset instructions.':'Password reset could not be requested. Check your email address and connection or contact your administrator.');}
+          finally{setSubmitting(false);}
+        }}>Forgot password?</button>
+        {resetMessage&&<p role="status" className="text-sm text-slate-700">{resetMessage}</p>}
       </form></>}
       {manualStaging() && named && <button type="button" disabled={submitting} className="rounded-lg border px-4 py-2 text-sm" onClick={async () => {
         setSubmitting(true);

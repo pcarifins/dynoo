@@ -98,7 +98,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
         {simpleMaster && <div className="space-y-3 rounded-xl bg-slate-50 p-4"><h2 className="font-semibold">{tab==='catalogAssemblers'?'Assembler':'Customer'} details</h2>
           <label className="block text-sm">Name<input className="block w-full rounded border p-2" value={masterName} maxLength={120} onChange={e=>setMasterName(e.target.value)} /></label>
           <label className="flex gap-2"><input type="checkbox" checked={masterActive} onChange={e=>setMasterActive(e.target.checked)}/>Active in receiving dropdown</label>
-          <button className="rounded bg-[#102b49] px-3 py-2 text-white disabled:opacity-50" disabled={busy||!masterName.trim()} onClick={()=>void action(async()=>{
+          <button className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50" disabled={busy||!masterName.trim()} onClick={()=>void action(async()=>{
             const name=masterName.trim(); const key=selected?.id??('master-'+crypto.randomUUID());
             await saveDraft(db,tab as CatalogCollection,key,{name,active:masterActive},selected?.revision??0);
           },'Master record saved.')}>Save master record</button></div>}
