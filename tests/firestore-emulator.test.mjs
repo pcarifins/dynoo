@@ -136,7 +136,7 @@ test('password Auth distinguishes staff from unprovisioned, inactive, anonymous 
   await denied(getDocsFromServer(collection(secondSession.db, 'jobOrders')));
 }, 15000);
 
-test('only the trusted administrator can provision scoped named staff without device registration', async () => {
+test('trusted administrator and QA Master can provision scoped staff without device registration', async () => {
   await denied(setDoc(doc(unprovisioned.db, 'staff', unprovisioned.uid), { role: 'admin', active: true }));
   await denied(updateDoc(doc(operator.db, 'staff', operator.uid), { role: 'admin' }));
   await denied(updateDoc(doc(admin.db, 'staff', operator.uid), { role: 'supervisor' }));
@@ -150,6 +150,18 @@ test('only the trusted administrator can provision scoped named staff without de
   await getDocsFromServer(collection(named.db,'workstations'));
   await denied(updateDoc(doc(named.db,'staff',named.uid),{stationCodes:['GLT-E','GLT-PT']}));
   await denied(updateDoc(doc(admin.db,'staff',admin.uid),{active:false}));
+  assert.ok((await getDocsFromServer(collection(qaMaster.db,'staff'))).size>0);
+  const managed=await client('qm-managed-staff');
+  await setDoc(doc(qaMaster.db,'staff',managed.uid),profile);
+  await updateDoc(doc(qaMaster.db,'staff',managed.uid),{active:false});
+  await updateDoc(doc(qaMaster.db,'staff',managed.uid),{active:true});
+  await denied(updateDoc(doc(qaMaster.db,'staff',managed.uid),{role:'qaMaster',stationCodes:[]}));
+  await denied(updateDoc(doc(qaMaster.db,'staff',admin.uid),{active:false}));
+  await denied(updateDoc(doc(qaMaster.db,'staff',qaMaster.uid),{active:false}));
+  const attemptedAdmin=await client('qm-privileged-staff');
+  await denied(setDoc(doc(qaMaster.db,'staff',attemptedAdmin.uid),{active:true,displayName:'Unapproved privileged account',role:'qaMaster',stationCodes:[]}));
+  await denied(getDocsFromServer(collection(supervisor.db,'staff')));
+
   const second=await client('visitor-named-second');
   await signInWithEmailAndPassword(second.auth,named.email,password);
   await getDocsFromServer(collection(second.db,'workstations'));
@@ -159,10 +171,12 @@ test('master initialization is authorized, idempotent, and creates no operationa
   await assert.rejects(operator.workflow.initializeMasterData(), /role/);
   await denied(setDoc(doc(supervisor.db, 'checksheetTemplates', 'fake'), { id: 'fake' }));
   const station = INITIAL_WORKSTATIONS.find((entry) => entry.code === 'GLT-E');
-  await denied(setDoc(doc(qaMaster.db, 'workstations', station.id), { ...station, status: 'Idle' }));
-  assert.equal(await qaMaster.workflow.initializeMasterData(), INITIAL_CHECKSHETS.length);
-  assert.equal((await getDocsFromServer(collection(qaMaster.db, 'workstations'))).size, 0);
-  assert.equal(await admin.workflow.initializeMasterData(), INITIAL_WORKSTATIONS.length);
+  assert.equal(await qaMaster.workflow.initializeMasterData(), INITIAL_CHECKSHETS.length+INITIAL_WORKSTATIONS.length);
+  assert.equal((await getDocsFromServer(collection(qaMaster.db, 'workstations'))).size, INITIAL_WORKSTATIONS.length);
+  assert.equal(await qaMaster.workflow.initializeMasterData(), 0);
+  await denied(updateDoc(doc(supervisor.db,'workstations',station.id),{status:'Maintenance'}));
+  await updateDoc(doc(qaMaster.db,'workstations',station.id),{status:'Maintenance'});
+  await updateDoc(doc(qaMaster.db,'workstations',station.id),{status:'Idle'});
   assert.equal(await admin.workflow.initializeMasterData(), 0);
   assert.equal((await read(admin.db, 'workstations', 'ws-d1')).status, 'Idle');
   assert.equal((await read(admin.db, 'workstations', 'ws-d1')).activeJoId, undefined);

@@ -359,17 +359,16 @@ export function createWorkflow(db: Firestore, uid: string) {
   }
 
   async function initializeMasterData() {
-    const { role, templateCount } = await runTransaction(db, async (tx) => {
-      const staff = await authorized(tx, ['qaMaster', 'admin']);
+    const { templateCount } = await runTransaction(db, async (tx) => {
+      await authorized(tx, ['qaMaster', 'admin']);
       const templateCount = await createMissing(tx, INITIAL_CHECKSHETS.map((template) => ({
         ref: doc(db, 'checksheetTemplates', template.id), data: { ...template, updatedAt: serverTimestamp() },
       })));
-      return { role: staff.role, templateCount };
+      return { templateCount };
     });
-    if (role !== 'admin') return templateCount;
 
     const workstationCount = await runTransaction(db, async (tx) => {
-      await authorized(tx, ['admin']);
+      await authorized(tx, ['admin','qaMaster']);
       return createMissing(tx, INITIAL_WORKSTATIONS.map((station) => {
         const { activeJoId: _demoJo, ...definition } = station;
         return { ref: doc(db, 'workstations', station.id), data: { ...definition, status: 'Idle' } };
