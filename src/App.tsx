@@ -500,7 +500,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans text-slate-900">
       <Navbar role={profile.role} view={view} stationOnly={performanceOperator} select={selectView} hub={()=>setStationHub(true)} connection={connection}
-        account={<details className="relative"><summary className="cursor-pointer capitalize">{profile.role} account <span aria-hidden="true">▾</span></summary>
+        account={<details className="relative"><summary className="cursor-pointer capitalize after:content-['▾'] after:ml-1">{profile.role} account</summary>
           <div className="absolute right-0 z-50 w-56 break-words rounded border bg-white text-slate-900 p-3 shadow">
             <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p>{profile.role==='qaMaster'&&<button type="button" className="block py-2 underline" onClick={()=>selectView('administration')}>Administration</button>}{!manual&&<ChangePassword disabled={!online||!synced} privileged={profile.role!=='operator'}/>}<button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 space-y-3">
