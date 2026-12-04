@@ -47,7 +47,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
   const linkedTemplate=linked.templates.find(t=>t.id===relation?.templateId);
   const linkedProfile=linked.profiles.find(p=>p.id===relation?.profileId);
   let compiled:ReturnType<typeof compileFields>=[];let compileError='';
-  if(linkedTemplate&&linkedProfile)try{compiled=compileFields({sections:linkedTemplate.sections},linkedProfile);}catch(cause){compileError=String(cause instanceof Error?cause.message:cause);}
+  if(linkedTemplate&&linkedProfile)try{compiled=compileFields({sections:linkedTemplate.sections},{checkingPointStandards:linkedProfile.checkingPointStandards});}catch(cause){compileError=String(cause instanceof Error?cause.message:cause);}
   const simpleMaster=tab==='catalogAssemblers'||tab==='catalogCustomers';
   const staff = tab === 'staff';
   const workstation = tab === 'workstations';
