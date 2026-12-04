@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Search, ArrowUpDown, ChevronUp, ChevronDown } from 'lucide-react';
+import { LiveElapsed } from './ProcessTiming';
 import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
 import { formatFirestoreTimestamp, findJobOrder } from '../services/db';
