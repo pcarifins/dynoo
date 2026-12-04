@@ -138,6 +138,19 @@ try {
     const board=adminPage.locator('.capacity-board:fullscreen');
     await board.getByRole('button',{name:'Exit fullscreen'}).waitFor();
     assert.equal(await board.locator('article').count(),10);
+    for(const [name,codes] of [
+      ['GLT Inspection Gates',['GLT-E','GLT-PT']],
+      ['Engine Test Stations',['D1','D2','D3','TB-CYL']],
+      ['Power Train & Bench Stations',['TB1','TB2','TB3','MB']]
+    ]){
+      const lane=board.getByRole('region',{name,exact:true});
+      assert.equal(await lane.getByRole('article').count(),codes.length);
+      for(const code of codes) await lane.getByRole('article',{name:code,exact:true}).waitFor();
+    }
+    const positions=await board.locator('.capacity-lane').evaluateAll(nodes=>nodes.map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
+    assert.ok(positions[0].x<positions[1].x&&positions[1].x<positions[2].x);
+    assert.ok(Math.abs(positions[0].y-positions[2].y)<2);
+
     const dims=await board.evaluate(el=>[el.scrollWidth,el.clientWidth,el.scrollHeight,el.clientHeight,window.innerWidth,window.innerHeight]);
     assert.ok(dims[0]<=dims[1] && dims[2]<=dims[3],JSON.stringify(dims));
     if(capture && width===1920) await adminPage.screenshot({path:join(capture,'tv.png')});
