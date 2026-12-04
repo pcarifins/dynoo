@@ -41,11 +41,12 @@ export function parseStaffRoster(raw:string):BulkStaffRow[]{
     seen.add(username);return {name,username,role,stationCodes};
   });
 }
-export function initialStaffPassword(){
-  // Twelve random digits, grouped for easy typing; avoid modulo bias.
-  const digits:string[]=[];
-  while(digits.length<12)for(const value of crypto.getRandomValues(new Uint8Array(16))){
-    if(value<250&&digits.length<12)digits.push(String(value%10));
-  }
-  return 'Qa-'+digits.slice(0,4).join('')+'-'+digits.slice(4,8).join('')+'-'+digits.slice(8).join('');
+export function initialStaffPassword(privileged=false){
+  // 32 unambiguous characters; uniform selection, no separators to type.
+  const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const random=crypto.getRandomValues(new Uint8Array(privileged?18:12));
+  return 'Qa'+Array.from(random,value=>alphabet[value&31]).join('');
+}
+export function staffPasswordTable(rows:readonly {username:string;password?:string;status:string}[]){
+  return ['Username\tInitial password',...rows.filter(r=>r.status==='Created'&&r.password).map(r=>r.username+'\t'+r.password)].join('\n');
 }

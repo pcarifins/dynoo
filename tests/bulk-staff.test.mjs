@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bulkHeader,parseStaffRoster,initialStaffPassword,workshopPreset,workshopRoster,authLogin,normalizeUsername} from '../src/services/bulkStaff.ts';
+import {bulkHeader,parseStaffRoster,initialStaffPassword,staffPasswordTable,workshopPreset,workshopRoster,authLogin,normalizeUsername} from '../src/services/bulkStaff.ts';
 test('standard workshop preset contains ten isolated operator stations and two nonoperator accounts',()=>{
   const rows=parseStaffRoster(workshopRoster());
   assert.deepEqual(rows,workshopPreset);
@@ -16,6 +16,11 @@ test('roster rejects invalid roles, usernames, duplicate usernames and station s
   assert.deepEqual(rows,[{name:'Operator A',username:'opt-a',role:'operator',stationCodes:['GLT-E','D1']},{name:'Supervisor B',username:'spv-b',role:'supervisor',stationCodes:[]}]);
   for(const row of ['A\topt-a\tadmin\t','A\topt-a\toperator\t','A\topt-a\toperator\tSPV','A\topt-a\tmonitoring\tD1','A\ta@example.test\toperator\tD1','A\topt-a\toperator\tD1\nB\tOPT-A\toperator\tD2'])assert.throws(()=>parseStaffRoster(row));
   assert.throws(()=>normalizeUsername(''));
-  const passwords=Array.from({length:10},initialStaffPassword);
-  assert.equal(new Set(passwords).size,10);assert.ok(passwords.every(p=>/^Qa-\d{4}-\d{4}-\d{4}$/.test(p)));
+  const passwords=Array.from({length:20},()=>initialStaffPassword());
+  assert.equal(new Set(passwords).size,20);assert.ok(passwords.every(p=>/^Qa[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12}$/.test(p)));
+});
+
+test('privileged passwords use a longer random suffix and export excludes failures',()=>{
+  assert.match(initialStaffPassword(true),/^Qa[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{18}$/);
+  assert.equal(staffPasswordTable([{username:'opt-a',password:'test-only',status:'Created'},{username:'opt-b',password:'excluded',status:'Failed'}]),'Username\tInitial password\nopt-a\ttest-only');
 });
