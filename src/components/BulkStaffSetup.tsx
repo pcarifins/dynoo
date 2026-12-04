@@ -52,8 +52,8 @@ export function BulkStaffSetup({disabled,onBusyChange}:{disabled:boolean;onBusyC
   }
   return <section className="rounded-xl border bg-white p-4 space-y-3">
     <h3 className="font-bold text-slate-900">Bulk Staff Setup</h3>
-    <p className="text-sm text-slate-600">Load the standard workshop preset to create all 13 accounts at once. No personal name or email required. Edit the roster only when necessary. Each account has a separate password and assigned role/workstation.</p>
-    <button type="button" className="rounded-lg bg-slate-900 text-white px-4 py-2 text-sm" disabled={busy||disabled||results.some(r=>r.password)} onClick={()=>{const preset=workshopRoster();setRaw(preset);setPlan(parseStaffRoster(preset));setError('');}}>Load standard workshop accounts (13)</button>
+    <p className="text-sm text-slate-600">Load the standard workshop preset to create all 12 accounts at once. No personal name or email required. Edit the roster only when necessary. Each account has a separate password and assigned role/workstation.</p>
+    <button type="button" className="rounded-lg bg-slate-900 text-white px-4 py-2 text-sm" disabled={busy||disabled||results.some(r=>r.password)} onClick={()=>{const preset=workshopRoster();setRaw(preset);setPlan(parseStaffRoster(preset));setError('');}}>Load standard workshop accounts (12)</button>
     <button type="button" className="rounded border px-3 py-2 text-sm" disabled={busy||disabled} onClick={async()=>{try{await navigator.clipboard.writeText(bulkHeader);}catch{setError('Clipboard unavailable. Copy the column labels manually.');}}}>Copy Excel header</button>
     <label className="block text-sm">Paste staff roster
       <textarea className="block w-full h-32 mt-1 rounded border p-2 text-sm font-mono" value={raw} disabled={busy||disabled||results.some(r=>r.password)} placeholder={bulkHeader} onChange={e=>{setRaw(e.target.value);setPlan([]);setError('');}}/>

@@ -9,7 +9,7 @@ const groups = [
 ] as const;
 
 const labels: Record<string,string> = {
-  SPV:'Supervisor', QM:'QA Master', D1:'DYNO 1', D2:'DYNO 2', D3:'DYNO 3',
+  SPV:'Supervisor', QM:'QA Master / Admin', D1:'DYNO 1', D2:'DYNO 2', D3:'DYNO 3',
   'TB-CYL':'TB Cylinder', 'GLT-E':'GLT Engine', 'GLT-PT':'GLT Power Train',
   TB1:'Test Bench 1', TB2:'Test Bench 2', TB3:'Test Bench 3', MB:'Motor Bench',
 };
@@ -35,6 +35,6 @@ export function QualityGateHub({username, onChoose, disabled}:{
         })}</div>
       </section>)}
     </div>
-    <p className="text-xs text-slate-500">Terminal selection fills the username only. Your authenticated staff profile determines access. Administrator and Monitoring accounts can sign in directly.</p>
+    <p className="text-xs text-slate-500">Terminal selection fills the username only. Your authenticated staff profile determines access. Monitoring is available within Supervisor and QA Master workspaces.</p>
   </section>;
 }

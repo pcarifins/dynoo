@@ -1,5 +1,5 @@
 import {testingStations} from './stationAccess';
-export const bulkRoles=['operator','supervisor','qaMaster','monitoring'] as const;
+export const bulkRoles=['operator','supervisor','qaMaster'] as const;
 export type BulkRole=typeof bulkRoles[number];
 export type BulkStaffRow={name:string;username:string;role:BulkRole;stationCodes:string[]};
 export const usernameDomain='dynodyn.invalid';
@@ -21,7 +21,6 @@ export const workshopPreset:BulkStaffRow[]=[
   ] as const).map(([name,username,code]):BulkStaffRow=>({name,username,role:'operator',stationCodes:[code]})),
   {name:'Supervisor',username:'supervisor',role:'supervisor',stationCodes:[]},
   {name:'QA Master',username:'qa-master',role:'qaMaster',stationCodes:[]},
-  {name:'Monitoring',username:'monitoring',role:'monitoring',stationCodes:[]},
 ];
 export function workshopRoster(){return [bulkHeader,...workshopPreset.map(r=>[r.name,r.username,r.role,r.stationCodes.join(';')].join('\t'))].join('\n');}
 export function parseStaffRoster(raw:string):BulkStaffRow[]{

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bulkHeader,parseStaffRoster,initialStaffPassword,workshopPreset,workshopRoster,authLogin,normalizeUsername} from '../src/services/bulkStaff.ts';
-test('standard workshop preset contains ten isolated operator stations and three nonoperator accounts',()=>{
+test('standard workshop preset contains ten isolated operator stations and two nonoperator accounts',()=>{
   const rows=parseStaffRoster(workshopRoster());
   assert.deepEqual(rows,workshopPreset);
-  assert.equal(rows.length,13);
+  assert.equal(rows.length,12);
   assert.equal(new Set(rows.filter(r=>r.role==='operator').flatMap(r=>r.stationCodes)).size,10);
   assert.ok(rows.filter(r=>r.role==='operator').every(r=>r.stationCodes.length===1));
   assert.ok(rows.filter(r=>r.role!=='operator').every(r=>!r.stationCodes.length));

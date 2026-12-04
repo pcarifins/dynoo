@@ -203,8 +203,8 @@ try {
   await adminPage.getByRole('button', {name: /ENGINE ASSY HD785-7/}).first().waitFor();
   await adminPage.getByRole('button', { name: 'Staff and User Management' }).click();
   await adminPage.getByRole('link', { name: 'Open Firebase Authentication users' }).waitFor();
-  await adminPage.getByRole('button',{name:'Load standard workshop accounts (13)'}).click();
-  await adminPage.getByText('13 valid rows · Review before creating').waitFor();
+  await adminPage.getByRole('button',{name:'Load standard workshop accounts (12)'}).click();
+  await adminPage.getByText('12 valid rows · Review before creating').waitFor();
   await adminPage.getByLabel('Paste staff roster').fill('OPT GLT Eng\topt-glt-eng\toperator\tGLT-E');
   await adminPage.getByRole('button',{name:'Validate roster',exact:true}).click();
   adminPage.once('dialog',d=>d.accept());
