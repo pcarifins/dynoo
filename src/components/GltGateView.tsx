@@ -18,6 +18,7 @@ interface GltGateViewProps {
   jobOrders: JobOrder[];
   currentStation: Workstation;
   canSubmit: boolean;
+  hideQueue?: boolean;
   onOpenNewJo?: () => void;
   selectedJoForGlt: JobOrder | null;
   onSelectJoForGlt: (jo: JobOrder | null) => void;
@@ -28,6 +29,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
   jobOrders,
   currentStation,
   canSubmit,
+  hideQueue = false,
   onOpenNewJo,
   selectedJoForGlt,
   onSelectJoForGlt,
@@ -104,6 +106,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
   return (
     <div className="space-y-6">
       
+      {!hideQueue && <>
       {/* Page Title & Top Action (Matches Screenshot 32) */}
       <div className="flex items-start justify-between">
         <div>
@@ -228,6 +231,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
         )}
       </div>
 
+      </>}
       {/* GLT Checksheet Modal (Matches Screenshot 18 exact layout) */}
       {selectedJoForGlt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-2xs p-4 overflow-y-auto">

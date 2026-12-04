@@ -92,14 +92,20 @@ try {
   await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
   await page.getByRole('button',{name:'GLT Workspace'}).click();
   assert.equal(await page.getByLabel('Authorized workstation').count(),0);
-  await page.getByText('WORKSHOP-UI',{exact:true}).locator('../..').getByRole('button',{name:'Start GLT'}).click();
+  const queue=page.getByRole('region',{name:'Waiting queue'});
+  await queue.getByText('WORKSHOP-UI',{exact:true}).waitFor();
+  await queue.getByText('WORKSHOP-UI',{exact:true}).locator('../..').getByRole('button',{name:'Start GLT'}).click();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'GLT Workspace'}).click();
   if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'operator.png')});}
-  await page.getByRole('button',{name:'Continue testing'}).click();
+  await page.getByRole('region',{name:'Active GLT'}).getByText('WORKSHOP-UI',{exact:true}).waitFor();
+  await page.getByRole('region',{name:'Active GLT'}).getByRole('button',{name:'Continue testing'}).click();
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Finish GOOD',exact:true}).click();
   await page.getByRole('dialog').waitFor({state:'hidden'});
+  await page.getByRole('region',{name:'GLT workspace'}).waitFor();
+  assert.equal(await page.getByRole('region',{name:'Active GLT'}).getByText('WORKSHOP-UI',{exact:true}).count(),0);
+  console.log('PASS GLT workspace returns after submit and clears the active inspection');
   console.log('PASS authorized device receives ordinary JO and completes manual GLT without measurements or a serial number');
   outage=true;
   await page.reload();

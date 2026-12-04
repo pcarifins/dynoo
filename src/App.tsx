@@ -8,6 +8,7 @@ import { StationHubModal } from './components/StationHubModal';
 const DashboardView = lazy(() => import('./components/DashboardView').then(module => ({default: module.DashboardView})));
 import { JoPipelineView } from './components/JoPipelineView';
 import { GltGateView } from './components/GltGateView';
+import { GltWorkspace } from './components/GltWorkspace';
 import { PerformanceAreaView } from './components/PerformanceAreaView';
 import { SupervisorDispatchView } from './components/SupervisorDispatchView';
 import { RetestReview } from './components/RetestReview';
@@ -454,6 +455,18 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
     selectView(kind);
   }
 
+  async function runGlt(job:JobOrder) {
+    if (!canOperate || performanceOperator || starting || !synced || !online || currentStation.status==='Maintenance' ||
+      !availableStations.some(station=>station.code===currentStation.code) ||
+      !currentStation.compatibleGroups.includes(job.group) || job.status!=='In GLT' ||
+      (job.activeTest && (job.activeTest.operatorUid!==uid || job.activeTest.stationCode!==currentStation.code || job.activeTest.testType!=='GLT'))) return;
+    setStarting(true);setActionError('');
+    try {
+      if (!job.activeTest) await startTest({joId:job.id,workflowVersion:job.workflowVersion??0,stationCode:currentStation.code,testType:'GLT'});
+      setGltOrder(job);setView('glt');
+    } catch(cause){setActionError(errorMessage(cause));} finally{setStarting(false);}
+  }
+
   async function initialize() {
     setActionError('');
     setActionMessage('');
@@ -490,7 +503,11 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
           onOpenNewJo={receiveGroup ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} /></Suspense>}
         {view === 'capacity' && <LiveCapacity scope={scope} jobOrders={operatorJobs} workstations={workstations} connection={connection} lastSync={lastSync} onOrder={job=>{if(canOperate && synced && online && (job.status==='In GLT'||job.status==='In Performance')) openGate(job,job.status==='In GLT'?'glt':'performance');else setHistoryOrder(job);}} onStation={canOperate ? undefined : station=>{if(availableStations.some(s=>s.code===station.code))selectStation(station);}} onBack={()=>selectView(performanceOperator?'station':'dashboard')}/>}
-        {view === 'station' && canOperate && <section className="bg-white border border-slate-200 shadow-sm rounded-2xl p-5 space-y-4">
+        {canOperate && !performanceOperator && (view==='station'||(view==='glt'&&!gltOrder)) && <GltWorkspace
+          station={currentStation} stations={availableStations} jobs={jobOrders} uid={uid}
+          ready={synced&&online&&!pending} busy={starting} locked={!!ownActiveStation}
+          onStation={selectStation} onReceive={openReceiving} onRun={runGlt} onDetail={setHistoryOrder}/>}
+        {view === 'station' && canOperate && performanceOperator && <section className="bg-white border border-slate-200 shadow-sm rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3"><div>
           <h1 className="font-bold text-xl">{availableStations.length?currentStation.name:'Station unavailable'} — {availableStations.length?currentStation.code:'—'}</h1>
           <p className="text-sm text-slate-500">{currentStation.code==='TB-CYL'?'Cylinder · Direct Performance':receiveGroup?'GLT Workspace':'Testing Workspace'} · {manual?'Legacy workshop access':'Named staff access'}</p></div>
@@ -523,7 +540,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           onExecutePerf={(job) => openGate(job, 'performance')} />}
         <fieldset disabled={!synced || !online} className="min-w-0">
         {view === 'glt' && <GltGateView uid={uid} jobOrders={jobOrders} currentStation={currentStation} canSubmit={canOperate}
-          onOpenNewJo={receiveGroup ? openReceiving : undefined} selectedJoForGlt={(gltOrder?.productId || gltOrder?.inspectionMode === 'manual') ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
+          onOpenNewJo={receiveGroup ? openReceiving : undefined} hideQueue={canOperate} selectedJoForGlt={(gltOrder?.productId || gltOrder?.inspectionMode === 'manual') ? null : gltOrder} onSelectJoForGlt={setGltOrder} />}
         {view === 'performance' && <PerformanceAreaView uid={uid} key={currentStation.code} jobOrders={operatorJobs}
           workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
           canSubmit={canOperate} selectedJoForPerf={(perfOrder?.productId || perfOrder?.inspectionMode === 'manual') ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
