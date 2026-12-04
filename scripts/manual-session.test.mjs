@@ -213,11 +213,15 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   // Additional dummy orders: real catalog routes, no approval, named station users.
   const catalog=JSON.parse(readFileSync(new URL('../src/data/reference/aquality-catalog.json',import.meta.url),'utf8'));
   const namedActors=new Map();
+  const qualityMaster=await actor(true);
+  await setDoc(doc(admin.db,'staff',qualityMaster.uid),{active:true,displayName:'Workshop QA Master',role:'qaMaster',stationCodes:[]});
+  namedActors.set('qaMaster',qualityMaster);
+  const seededProducts=new Set();
   async function workshopActor(role,station=''){
     const key=role+station;
     if(!namedActors.has(key)){
       const a=await actor(true);
-      await setDoc(doc(admin.db,'staff',a.uid),{active:true,displayName:key,role,stationCodes:station?[station]:[]});
+      await setDoc(doc(qualityMaster.db,'staff',a.uid),{active:true,displayName:key,role,stationCodes:station?[station]:[]});
       namedActors.set(key,a);
     }
     return namedActors.get(key);
@@ -225,6 +229,8 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   const namedSupervisor=await workshopActor('supervisor');
   for(const [jo,productId,glt,station,retest] of [
     ['DUMMY-ENGINE-01','pm-engine-hd7857-engineassy','GLT-E','D2',false],
+    ['DUMMY-ENGINE-D1','pm-engine-hd7857-engineassy','GLT-E','D1',false],
+    ['DUMMY-ENGINE-D3','pm-engine-hd7857-engineassy','GLT-E','D3',false],
     ['DUMMY-TORQFLOW-02','pm-ptppm-pt-hd4657r-torqflowassy','GLT-PT','TB2',true],
     ['DUMMY-PUMP-03','pm-ptppm-ppm-pc1250sp8r-mainpumpno1','GLT-PT','TB1',false],
     ['DUMMY-FINALDRIVE-04','pm-ptppm-pt-hd7857-finaldriveleft','GLT-PT','TB3',false],
@@ -233,8 +239,11 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
     const product=referenceProducts.find(p=>p.id===productId);
     const relation=catalog.relationships.find(r=>r.productId===productId);
     assert.ok(product&&relation,productId);
-    await saveDraft(admin.db,'catalogProducts',productId,product,0);
-    await saveDraft(admin.db,'catalogRelationships',productId+'--Performance',{...relation,id:productId+'--Performance',process:'Performance'},0);
+    if(!seededProducts.has(productId)){
+      await saveDraft(qualityMaster.db,'catalogProducts',productId,product,0);
+      await saveDraft(qualityMaster.db,'catalogRelationships',productId+'--Performance',{...relation,id:productId+'--Performance',process:'Performance'},0);
+      seededProducts.add(productId);
+    }
     const receiver=await workshopActor('operator',glt), tester=await workshopActor('operator',station);
     await receiver.flow.createJobOrder({group:product.group,joNumber:jo,model:product.unitModel,componentName:product.component,productId,expectedManual:true,serialNumber:'DUMMY',priority:'Normal',assembler:'',customer:''});
     let version=0;
@@ -255,6 +264,16 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
     await assert.rejects(loadCertificateEvidence(tester.db,tester.uid,jo),/Manual judgment/);
     console.log('DUMMY TRIAL PASS '+jo+' '+product.unitModel+' '+product.component+' '+station);
   }
+  const cyl=await workshopActor('operator','TB-CYL');
+  const cylinderJo='DUMMY-CYLINDER-08';
+  await cyl.flow.createJobOrder({...namedInput,joNumber:cylinderJo});
+  await cyl.flow.startTest({joId:cylinderJo,stationCode:'TB-CYL',testType:'Performance',workflowVersion:0});
+  await cyl.flow.submitManual({joId:cylinderJo,stationCode:'TB-CYL',testType:'Performance',workflowVersion:1,result:'GOOD',notes:'Isolated direct cylinder trial'});
+  assert.equal((await getDocFromServer(doc(qualityMaster.db,'jobOrders',cylinderJo))).data().status,'Done');
+  assert.equal(namedActors.size,12);
+  assert.equal([...namedActors.keys()].filter(k=>k.startsWith('operator')).length,10);
+  console.log('DUMMY TRIAL PASS '+cylinderJo+' '+namedProduct.unitModel+' '+namedProduct.component+' TB-CYL');
+  console.log('PASS 12 named workshop accounts, 10 station scopes, QA Master provisioning, eight dummy routes');
   await grant(operator,'operator',['D1'],Date.now()-60000); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
   await grant(operator,'operator',['D1']); await write('systemConfig/manualAccess',{enabled:{booleanValue:false}}); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
  } finally { await Promise.all(apps.map(async ({app,db})=>{await terminate(db);await deleteApp(app);})); }
