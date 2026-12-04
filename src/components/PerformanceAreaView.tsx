@@ -20,6 +20,7 @@ interface PerformanceAreaViewProps {
   templates: ChecksheetTemplate[];
   currentStation: Workstation;
   canSubmit: boolean;
+  hideQueue?: boolean;
   selectedJoForPerf: JobOrder | null;
   onSelectJoForPerf: (jo: JobOrder | null) => void;
 }
@@ -31,6 +32,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
   templates,
   currentStation,
   canSubmit,
+  hideQueue = false,
   selectedJoForPerf,
   onSelectJoForPerf,
 }) => {
@@ -134,6 +136,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
   return (
     <div className="space-y-6">
       
+      {!hideQueue && <>
       {/* Title & Station Selector */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
@@ -375,6 +378,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
         </div>
       </div>
 
+      </>}
       {/* Performance Test Checksheet Modal (Matches Screenshot 2) */}
       {selectedJoForPerf && !currentTmpl && (
         <div role="alert" className="rounded-lg border border-red-200 bg-white p-4 text-sm text-red-800">

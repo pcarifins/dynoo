@@ -68,7 +68,7 @@ async function pageAt(origin) {
 }
 
 async function provision(role, stationCodes = []) {
-  const email = `browser-${role}-${label}@example.test`;
+  const email = `browser-${role}-${label}-${crypto.randomUUID().slice(0,8)}@example.test`;
   const signup = await fetch(authOrigin + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, returnSecureToken: true }),
@@ -273,6 +273,38 @@ try {
   await stationSelect.selectOption('D1');
   await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();
   await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();
+  const dyno=await provision('operator',['D1']);
+  const {page:dynoPage}=await pageAt(browserOrigin);
+  await login(dynoPage,dyno.email);
+  await dynoPage.getByText('Connected · synced',{exact:true}).waitFor();
+  const workbench=dynoPage.getByRole('region',{name:'Performance workspace'});
+  await workbench.waitFor();
+  assert.equal(await dynoPage.getByRole('navigation',{name:'Workspace'}).getByRole('button').count(),2);
+  assert.equal(await workbench.getByRole('button',{name:'Receive JO',exact:true}).count(),0);
+  const assigned=workbench.getByRole('region',{name:'Assigned queue'});
+  await assigned.getByText(orderId,{exact:true}).waitFor();
+  await assigned.getByText(orderId,{exact:true}).locator('../..').getByRole('button',{name:'Start Testing',exact:true}).click();
+  await dynoPage.getByRole('dialog').getByText(/Process elapsed/).waitFor();
+  await dynoPage.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+  await workbench.getByRole('region',{name:'Active performance test'}).getByText(orderId,{exact:true}).waitFor();
+  await dynoPage.reload();
+  await dynoPage.getByText('Connected · synced',{exact:true}).waitFor();
+  await workbench.getByRole('region',{name:'Active performance test'}).getByRole('button',{name:'Continue testing',exact:true}).click();
+  await dynoPage.getByRole('dialog').getByText(/Process elapsed/).waitFor();
+  await dynoPage.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+  const otherDyno=await provision('operator',['D2']);
+  const {page:otherDynoPage}=await pageAt(browserOrigin);
+  await login(otherDynoPage,otherDyno.email);
+  await otherDynoPage.getByText('Connected · synced',{exact:true}).waitFor();
+  const otherWorkbench=otherDynoPage.getByRole('region',{name:'Performance workspace'});
+  await otherWorkbench.waitFor();
+  assert.equal(await otherWorkbench.getByText(orderId,{exact:true}).count(),0);
+  const cylinderOperator=await provision('operator',['TB-CYL']);
+  const {page:cylinderPage}=await pageAt(browserOrigin);
+  await login(cylinderPage,cylinderOperator.email);
+  await cylinderPage.getByText('Connected · synced',{exact:true}).waitFor();
+  await cylinderPage.getByRole('region',{name:'Performance workspace'}).getByRole('button',{name:'Receive JO',exact:true}).waitFor();
+  console.log('PASS performance workbench assigned queue, start and resume, station isolation and TB-CYL direct receive visibility');
   await operatorPage.getByRole('button', { name: 'JO Pipeline' }).click();
   await operatorPage.getByRole('button', { name: orderId, exact: true }).click();
   await operatorPage.getByText(/GLT #1 · GOOD/).waitFor();
