@@ -17,6 +17,7 @@ import { DigitalChecksheet } from './components/DigitalChecksheet';
 import { LiveCapacity } from './components/LiveCapacity';
 import { NewJoModal } from './components/NewJoModal';
 import { AccessPage, StaffSignIn } from './components/StaffSignIn';
+import { ChangePassword } from './components/ChangePassword';
 import { OrderHistory } from './components/OrderHistory';
 import type { JobOrder, StaffProfile, Workstation } from './types';
 import { INITIAL_WORKSTATIONS } from './data/initialTemplates';
@@ -471,7 +472,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
       <Navbar role={profile.role} view={view} stationOnly={performanceOperator} select={selectView} hub={()=>setStationHub(true)} connection={connection}
         account={<details className="relative"><summary className="cursor-pointer capitalize">{profile.role} account</summary>
           <div className="absolute right-0 z-50 w-56 break-words rounded border bg-white text-slate-900 p-3 shadow">
-            <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p><button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
+            <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p>{!manual&&<ChangePassword disabled={!online||!synced}/>}<button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 space-y-3">
         <div className="flex justify-between text-xs"><span>Staging · parallel workshop trial</span>
         {canManageTemplates && <button disabled={!synced || !online || pending} onClick={initialize}>Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}</button>}</div>

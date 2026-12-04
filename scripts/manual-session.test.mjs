@@ -210,7 +210,52 @@ test('authorized devices complete shared TEST orders, reconcile live metrics and
   await named.flow.startTest({joId:namedInput.joNumber,stationCode:'TB-CYL',testType:'Performance',workflowVersion:0});
   await named.flow.submitManual({joId:namedInput.joNumber,stationCode:'TB-CYL',testType:'Performance',workflowVersion:1,result:'GOOD',notes:'Named operator regression'});
   assert.equal((await getDocFromServer(doc(named.db,'jobOrders',namedInput.joNumber))).data().status,'Done');
+  // Additional dummy orders: real catalog routes, no approval, named station users.
+  const catalog=JSON.parse(readFileSync(new URL('../src/data/reference/aquality-catalog.json',import.meta.url),'utf8'));
+  const namedActors=new Map();
+  async function workshopActor(role,station=''){
+    const key=role+station;
+    if(!namedActors.has(key)){
+      const a=await actor(true);
+      await setDoc(doc(admin.db,'staff',a.uid),{active:true,displayName:key,role,stationCodes:station?[station]:[]});
+      namedActors.set(key,a);
+    }
+    return namedActors.get(key);
+  }
+  const namedSupervisor=await workshopActor('supervisor');
+  for(const [jo,productId,glt,station,retest] of [
+    ['DUMMY-ENGINE-01','pm-engine-hd7857-engineassy','GLT-E','D2',false],
+    ['DUMMY-TORQFLOW-02','pm-ptppm-pt-hd4657r-torqflowassy','GLT-PT','TB2',true],
+    ['DUMMY-PUMP-03','pm-ptppm-ppm-pc1250sp8r-mainpumpno1','GLT-PT','TB1',false],
+    ['DUMMY-FINALDRIVE-04','pm-ptppm-pt-hd7857-finaldriveleft','GLT-PT','TB3',false],
+    ['DUMMY-DIFF-05','pm-ptppm-pt-hd4657r-differential','GLT-PT','MB',false]
+  ]){
+    const product=referenceProducts.find(p=>p.id===productId);
+    const relation=catalog.relationships.find(r=>r.productId===productId);
+    assert.ok(product&&relation,productId);
+    await saveDraft(admin.db,'catalogProducts',productId,product,0);
+    await saveDraft(admin.db,'catalogRelationships',productId+'--Performance',{...relation,id:productId+'--Performance',process:'Performance'},0);
+    const receiver=await workshopActor('operator',glt), tester=await workshopActor('operator',station);
+    await receiver.flow.createJobOrder({group:product.group,joNumber:jo,model:product.unitModel,componentName:product.component,productId,expectedManual:true,serialNumber:'DUMMY',priority:'Normal',assembler:'',customer:''});
+    let version=0;
+    async function run(client,testType,stationCode,result){
+      await client.flow.startTest({joId:jo,testType,stationCode,workflowVersion:version++});
+      await client.flow.submitManual({joId:jo,testType,stationCode,workflowVersion:version++,result,notes:'Isolated dummy trial'});
+    }
+    await run(receiver,'GLT',glt,'GOOD');
+    await namedSupervisor.flow.allocateWorkstation({joId:jo,workflowVersion:version++,stationCode:station,queueOrder:1});
+    if(retest){
+      await run(tester,'Performance',station,'NG');
+      await namedSupervisor.flow.authorizeRetest({joId:jo,workflowVersion:version++,correctiveAction:'Dummy correction'});
+    }
+    await run(tester,'Performance',station,'GOOD');
+    const saved=(await getDocFromServer(doc(admin.db,'jobOrders',jo))).data();
+    assert.equal(saved.status,'Done');assert.equal(saved.performanceAttempts,retest?2:1);
+    assert.equal(saved.assembler,'');assert.equal(saved.customer,'');
+    await assert.rejects(loadCertificateEvidence(tester.db,tester.uid,jo),/Manual judgment/);
+    console.log('DUMMY TRIAL PASS '+jo+' '+product.unitModel+' '+product.component+' '+station);
+  }
   await grant(operator,'operator',['D1'],Date.now()-60000); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
   await grant(operator,'operator',['D1']); await write('systemConfig/manualAccess',{enabled:{booleanValue:false}}); await denied(runTransaction(operator.db, tx=>tx.get(doc(operator.db,'jobOrders',joId))));
  } finally { await Promise.all(apps.map(async ({app,db})=>{await terminate(db);await deleteApp(app);})); }
-},{timeout:60000});
+},{timeout:120000});

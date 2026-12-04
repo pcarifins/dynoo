@@ -43,7 +43,10 @@ export function parseStaffRoster(raw:string):BulkStaffRow[]{
   });
 }
 export function initialStaffPassword(){
-  // 12 uniformly sampled base32 characters (60 random bits); no Firestore storage.
-  const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  return 'Dd!7'+Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>alphabet[x&31]).join('');
+  // Twelve random digits, grouped for easy typing; avoid modulo bias.
+  const digits:string[]=[];
+  while(digits.length<12)for(const value of crypto.getRandomValues(new Uint8Array(16))){
+    if(value<250&&digits.length<12)digits.push(String(value%10));
+  }
+  return 'Qa-'+digits.slice(0,4).join('')+'-'+digits.slice(4,8).join('')+'-'+digits.slice(8).join('');
 }

@@ -17,5 +17,5 @@ test('roster rejects invalid roles, usernames, duplicate usernames and station s
   for(const row of ['A\topt-a\tadmin\t','A\topt-a\toperator\t','A\topt-a\toperator\tSPV','A\topt-a\tmonitoring\tD1','A\ta@example.test\toperator\tD1','A\topt-a\toperator\tD1\nB\tOPT-A\toperator\tD2'])assert.throws(()=>parseStaffRoster(row));
   assert.throws(()=>normalizeUsername(''));
   const passwords=Array.from({length:10},initialStaffPassword);
-  assert.equal(new Set(passwords).size,10);assert.ok(passwords.every(p=>/^Dd!7[A-Z2-9]{12}$/.test(p)));
+  assert.equal(new Set(passwords).size,10);assert.ok(passwords.every(p=>/^Qa-\d{4}-\d{4}-\d{4}$/.test(p)));
 });
