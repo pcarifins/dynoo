@@ -58,3 +58,20 @@
 .capacity-board:fullscreen .capacity-grid article{padding:.55em;gap:.15em}
 .capacity-board:fullscreen h1,.capacity-board:fullscreen h2{font-size:1.5em}
 .capacity-board:fullscreen aside{margin:.3em 0}
+
+/* Grouped workshop board: 2 GLT, 4 engine/cylinder, 4 power train. */
+.capacity-board .capacity-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;gap:.65em}
+.capacity-lane{min-width:0;display:flex;flex-direction:column;gap:.35em}
+.capacity-board .capacity-lane-heading{font-size:.78em;color:#cbd5e1;text-transform:uppercase;letter-spacing:.03em}
+.capacity-lane-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55em}
+.capacity-timer{font-size:1.35em;color:#93c5fd;font-variant-numeric:tabular-nums}
+@media(min-width:1100px){
+  .capacity-board .capacity-grid[data-group='All']{grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,2fr)}
+  .capacity-grid[data-group='All'] .capacity-lane[data-lane='GLT Gates'] .capacity-lane-cards{grid-template-columns:minmax(0,1fr)}
+}
+@media(min-aspect-ratio:3/2) and (min-width:1100px){
+  .capacity-board:fullscreen .capacity-grid{min-height:0;grid-template-rows:minmax(0,1fr)}
+  .capacity-board:fullscreen .capacity-lane{min-height:0}
+  .capacity-board:fullscreen .capacity-lane-cards{flex:1;min-height:0;grid-template-rows:repeat(2,minmax(0,1fr))}
+  .capacity-board:fullscreen .capacity-lane-heading{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
