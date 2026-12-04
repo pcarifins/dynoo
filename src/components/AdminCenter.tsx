@@ -140,7 +140,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
             readOnly={!!selected || staff} disabled={busy} />
         </label>
         <label className="block text-sm">{staff ? 'Profile' : 'Record fields (JSON)'}
-          <textarea className="block h-56 w-full rounded border p-2 font-mono text-xs" value={content}
+          <textarea aria-label={staff ? "Profile" : "Record fields (JSON)"} className="block h-56 w-full rounded border p-2 font-mono text-xs" value={content}
             onChange={(event) => { setContent(event.target.value); setReviewed(false); }}
             readOnly={staff} disabled={busy} />
         </label>
