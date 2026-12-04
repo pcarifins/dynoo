@@ -14,9 +14,9 @@ const sections = {
   roomMaster: 'Room Compatibility', workstations: 'Workstation Master', catalogAssemblers: 'Assembler Master', catalogCustomers:'Customer Master', staff: 'Staff and User Management',
 } as const;
 
-export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: string; stations: Workstation[] }) {
+export function AdminCenter({ role, uid, stations, administration=false }: { role: StaffRole; uid: string; stations: Workstation[]; administration?:boolean }) {
   const { db } = getFirebase();
-  const [tab, setTab] = useState<keyof typeof sections>('catalogProducts');
+  const [tab, setTab] = useState<keyof typeof sections>(administration?'staff':'catalogProducts');
   const [rows, setRows] = useState<DocumentData[]>([]);
   const [selected, setSelected] = useState<DocumentData>();
   const [id, setId] = useState('');
@@ -29,7 +29,7 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
   const [reload, setReload] = useState(0);
   const [masterName,setMasterName]=useState('');
   const [masterActive,setMasterActive]=useState(true);
-  const isQa=role==='qaMaster';
+  const isQa=role==='qaMaster'&&!administration;
   const sheetTabs=['catalogTemplates','catalogStandards','catalogRelationships'];
   const inSheet=isQa&&sheetTabs.includes(tab);
   const [process,setProcess]=useState<'GLT'|'Performance'>('GLT');
@@ -84,13 +84,13 @@ export function AdminCenter({ role, uid, stations }: { role: StaffRole; uid: str
         () => importReference(db, (line) => setMessages((previous) => [...previous, line])), 'Reference import complete.')}>Import missing AQuality PRO drafts</button>}
     </div>
     <nav aria-label="Master data" className="flex flex-wrap gap-2">
-      {Object.entries(sections).filter(([key]) => role === 'admin' || ['catalogProducts','catalogTemplates','catalogAssemblers'].includes(key)).map(([key, label]) =>
+      {Object.entries(sections).filter(([key]) => role === 'admin' || (administration?['staff','workstations','roomMaster','catalogCustomers','catalogProducts','catalogTemplates','catalogStandards','catalogRelationships'].includes(key):['catalogProducts','catalogTemplates','catalogAssemblers'].includes(key))).map(([key, label]) =>
         <button key={key} type="button" className="rounded border px-2 py-1 text-sm aria-pressed:bg-slate-200" aria-pressed={tab === key || (inSheet && key==='catalogTemplates')}
           disabled={busy} onClick={() => { setTab(key as keyof typeof sections); setRows([]); setSearch(''); setError(''); edit(); }}>{isQa&&key==='catalogTemplates'?'Checksheet':label}</button>)}
     </nav>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {!!messages.length && <p role="status" className="text-sm">{messages.join(' · ')}</p>}
-    {staff && <NamedStaffManager/>}
+    {staff && <NamedStaffManager managerRole={role}/>}
     {workstation && <p className="text-sm">Create a station or edit its status and description. The existing initializer restores missing bundled definitions.</p>}
     {staff && <div className="flex flex-wrap gap-3 text-sm">
       <a className="underline" href={`https://console.firebase.google.com/project/${getFirebase().auth.app.options.projectId}/authentication/users`} target="_blank" rel="noreferrer">Open Firebase Authentication users</a>

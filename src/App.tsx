@@ -417,7 +417,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   function selectView(next: string) {
     if ((next === 'supervisor' || next === 'retest') && !canDispatch) return;
     if (performanceOperator && (next==='glt' || next==='dashboard')) next='station';
-    if (next === 'qamaster' && !canManageTemplates) return;
+    if ((next === 'qamaster'||next==='administration') && !canManageTemplates) return;
     if(next==='supervisor')setDispatchTab('DISPATCH');
     setView(next);
   }
@@ -502,10 +502,10 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
       <Navbar role={profile.role} view={view} stationOnly={performanceOperator} select={selectView} hub={()=>setStationHub(true)} connection={connection}
         account={<details className="relative"><summary className="cursor-pointer capitalize">{profile.role} account</summary>
           <div className="absolute right-0 z-50 w-56 break-words rounded border bg-white text-slate-900 p-3 shadow">
-            <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p>{!manual&&<ChangePassword disabled={!online||!synced}/>}<button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
+            <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p>{profile.role==='qaMaster'&&<button type="button" className="block py-2 underline" onClick={()=>selectView('administration')}>Administration</button>}{!manual&&<ChangePassword disabled={!online||!synced}/>}<button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 space-y-3">
         <div className="flex justify-between text-xs"><span>Staging · parallel workshop trial</span>
-        {canManageTemplates && <button disabled={!synced || !online || pending} onClick={initialize}>Initialize {profile.role === 'admin' ? 'master data' : 'checksheet templates'}</button>}</div>
+        {canManageTemplates && <button disabled={!synced || !online || pending} onClick={initialize}>Initialize master data</button>}</div>
         {(!online || cached) && <p role="status">Stale data · elapsed times are estimates. Record offline work manually and reconnect before submitting.</p>}
         {pending && <p role="status">Writes pending</p>}
         {failed.map((event) => 'error' in event && <p key={event.feed} role="alert" className="text-sm text-red-700">{feedNames[event.feed]}. {event.error}</p>)}
@@ -541,7 +541,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           canSubmit={canOperate} hideQueue={canOperate} selectedJoForPerf={(perfOrder?.productId || perfOrder?.inspectionMode === 'manual') ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
         {view === 'supervisor' && canDispatch && <SupervisorDispatchView key={dispatchTab} initialTab={dispatchTab} jobOrders={jobOrders} workstations={workstations} onDetail={setHistoryOrder} />}
         {view === 'retest' && canDispatch && <RetestReview jobs={jobOrders.filter((job) => ['Retest Review', 'MRI Review'].includes(job.status))} />}
-        {view === 'qamaster' && canManageTemplates && <AdminCenter role={profile.role} uid={uid} stations={workstations} />}
+        {(view === 'qamaster'||view==='administration') && canManageTemplates && <AdminCenter key={view} role={profile.role} uid={uid} stations={workstations} administration={view==='administration'} />}
         </fieldset>
       </main>
       <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-600">
