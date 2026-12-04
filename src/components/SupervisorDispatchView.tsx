@@ -2,7 +2,7 @@ import { useEffect,useState } from 'react';
 import { getFirebase } from '../services/firebase';
 import {collection,onSnapshot,type DocumentData} from 'firebase/firestore';
 import {standardRoomCodes} from '../services/roomMaster';
-import { Calendar, Clock, Plus, SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import { allocateWorkstation } from '../services/db';
 import { RetestReview } from './RetestReview';
@@ -10,14 +10,10 @@ import { RetestReview } from './RetestReview';
 export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DISPATCH', onDetail }: {
   jobOrders: JobOrder[];
   workstations: Workstation[];
-  initialTab?: 'DISPATCH'|'RETEST'|'SLA';
+  initialTab?: 'DISPATCH'|'RETEST';
   onDetail?: (job:JobOrder)=>void;
 }) {
-  const [activeTab, setActiveTab] = useState<'DISPATCH' | 'RETEST' | 'SLA'>(initialTab);
-  const [overrideDate, setOverrideDate] = useState('');
-  const [overrideType, setOverrideType] = useState('Holiday (Zero Hours)');
-  const [overrideDesc, setOverrideDesc] = useState('');
-  const [overridesList, setOverridesList] = useState<Array<{ date: string; type: string; desc: string }>>([]);
+  const [activeTab, setActiveTab] = useState<'DISPATCH' | 'RETEST'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [pendingOrder, setPendingOrder] = useState('');
@@ -61,14 +57,6 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
     }
   }
 
-  function handleAddOverride(event: React.FormEvent) {
-    event.preventDefault();
-    if (!overrideDate) return;
-    setOverridesList((previous) => [...previous, { date: overrideDate, type: overrideType, desc: overrideDesc }]);
-    setOverrideDate('');
-    setOverrideDesc('');
-  }
-
   const reviewOrders=jobOrders.filter(job=>['MRI Review','Retest Review'].includes(job.status));
   const load=(code:string)=>jobOrders.filter(j=>j.status==='In Performance'&&j.assignedStationCode===code).length;
   const readyOrders = jobOrders.filter((job) => job.status === 'In Performance' && (job.gltStatus === 'GOOD' || job.route === 'Direct Cylinder') &&
@@ -82,8 +70,6 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
           <button type="button" onClick={() => setActiveTab('DISPATCH')} aria-pressed={activeTab === 'DISPATCH'}
             className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-slate-200">Workstation allocation</button>
           <button type="button" onClick={() => setActiveTab('RETEST')} aria-pressed={activeTab === 'RETEST'} className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-slate-200">MRI / Retest ({reviewOrders.length})</button>
-          <button type="button" onClick={() => setActiveTab('SLA')} aria-pressed={activeTab === 'SLA'}
-            className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-slate-200">SLA working hours</button>
         </div>
       </header>
       {activeTab === 'DISPATCH' ? (
@@ -128,116 +114,9 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
             );
           })}
         </section>
-      ) : activeTab==='RETEST' ? (
-        <RetestReview jobs={reviewOrders} onDetail={onDetail}/>
       ) : (
-        /* SLA Working Hours View */
-        <div className="space-y-6">
-          
-          {/* Info bar */}
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex items-center gap-2 text-xs text-slate-700">
-            <Clock className="w-4 h-4 text-slate-500" />
-            <span>Local planning only. No operating schedule is configured for reporting.</span>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            
-            {/* Left Card: Add Schedule Override */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs space-y-4">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 border-b border-slate-100 pb-3">
-                <Calendar className="w-4 h-4 text-slate-700" />
-                <span>Add Schedule Override</span>
-              </div>
-
-              <form onSubmit={handleAddOverride} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={overrideDate}
-                    onChange={(e) => setOverrideDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Exception Type</label>
-                  <select
-                    value={overrideType}
-                    onChange={(e) => setOverrideType(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  >
-                    <option value="Holiday (Zero Hours)">Holiday (Zero Hours)</option>
-                    <option value="Half Day (4 Hours)">Half Day (4 Hours)</option>
-                    <option value="Overtime Shift (+4 Hours)">Overtime Shift (+4 Hours)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Description (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Eid al-Fitr / Year-End Push"
-                    value={overrideDesc}
-                    onChange={(e) => setOverrideDesc(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-black hover:bg-neutral-800 text-white font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Override</span>
-                </button>
-              </form>
-            </div>
-
-            {/* Right Card: Configured SLA Schedule Exceptions */}
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-6">
-                  <h3 className="text-xs font-bold text-slate-900">Configured SLA Schedule Exceptions</h3>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    Total: {overridesList.length} pengecualian
-                  </span>
-                </div>
-
-                {overridesList.length === 0 ? (
-                  <div className="py-16 text-center text-slate-400 space-y-2">
-                    <Calendar className="w-10 h-10 text-slate-300 mx-auto" />
-                    <p className="text-xs font-medium text-slate-500">
-                      No schedule overrides entered.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {overridesList.map((item, idx) => (
-                      <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
-                        <div>
-                          <strong className="text-slate-900 font-mono">{item.date}</strong> — <span>{item.type}</span>
-                          {item.desc && <p className="text-[11px] text-slate-500 mt-0.5">{item.desc}</p>}
-                        </div>
-                        <button
-                          onClick={() => setOverridesList((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-slate-400 hover:text-red-600 text-xs"
-                        >
-                          Hapus
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-          </div>
-
-        </div>
+        <RetestReview jobs={reviewOrders} onDetail={onDetail}/>
       )}
-
     </div>
   );
 };

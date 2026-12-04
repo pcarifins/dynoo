@@ -321,7 +321,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const [stationCode, setStationCode] = useState('');
   const [view, setView] = useState(profile.role === 'operator' ? 'station' : profile.role === 'qaMaster' ? 'qamaster' : 'dashboard');
   const confirmed = useRef<Partial<Record<Feed, FeedEvent>>>({});
-  const [dispatchTab,setDispatchTab]=useState<'DISPATCH'|'RETEST'|'SLA'>('DISPATCH');
+  const [dispatchTab,setDispatchTab]=useState<'DISPATCH'|'RETEST'>('DISPATCH');
   const [starting,setStarting]=useState(false);
   const [lastSync,setLastSync]=useState(0);
   const [stationHub, setStationHub] = useState(false);

@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { Search, ArrowUpDown, ChevronUp, ChevronDown } from 'lucide-react';
-import { LiveElapsed, useServerNow } from './ProcessTiming';
 import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
-import { formatFirestoreTimestamp, calculateAging, findJobOrder } from '../services/db';
+import { formatFirestoreTimestamp, findJobOrder } from '../services/db';
 
 import { inScope, type OrderScope } from '../services/operationalQueries';
 interface JoPipelineViewProps {
@@ -23,9 +22,8 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   onExecuteGlt,
   onExecutePerf,
 }) => {
-  const serverNow = useServerNow();
   const [productFilter, setProductFilter] = useState<'All' | 'Engine' | 'Power Train'>('All');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'In GLT' | 'In Performance' | 'Done' | 'Overdue' | 'Retest Review'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'In GLT' | 'In Performance' | 'Done' | 'Retest Review'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [lookupError, setLookupError] = useState('');
@@ -51,7 +49,6 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   const inGltCount = jobOrders.filter((j) => j.status === 'In GLT').length;
   const inPerfCount = jobOrders.filter((j) => j.status === 'In Performance').length;
   const closedCount = jobOrders.filter((j) => j.status === 'Done').length;
-  const overdueCount = jobOrders.filter((j) => calculateAging(j.receivedAt, serverNow).isOverdue && j.status !== 'Done').length;
   const reviewCount = jobOrders.filter((j) => ['MRI Review', 'Retest Review'].includes(j.status)).length;
 
   const filteredJobs = jobOrders.filter((jo) => {
@@ -61,10 +58,6 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
     if (statusFilter === 'In Performance' && jo.status !== 'In Performance') return false;
     if (statusFilter === 'Done' && jo.status !== 'Done') return false;
     if (statusFilter === 'Retest Review' && !['MRI Review', 'Retest Review'].includes(jo.status)) return false;
-    if (statusFilter === 'Overdue') {
-      const aging = calculateAging(jo.receivedAt, serverNow);
-      if (!aging.isOverdue || jo.status === 'Done') return false;
-    }
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -88,7 +81,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
             Job Order Pipeline
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Real-time stage tracking, lead times, and SLA compliance monitoring.
+            Real-time stage tracking and actual lead times.
           </p>
         </div>
 
@@ -175,18 +168,6 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
           >
             <span>Closed</span>
             <span className="text-[11px] font-semibold opacity-90">{closedCount}</span>
-          </button>
-
-          <button
-            onClick={() => setStatusFilter('Overdue')}
-            className={`px-3.5 py-1.5 rounded-full whitespace-nowrap transition-colors flex items-center gap-1.5 ${
-              statusFilter === 'Overdue'
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <span>Overdue</span>
-            <span className="text-[11px] font-semibold opacity-90">{overdueCount}</span>
           </button>
 
           <button

@@ -13,7 +13,7 @@ const groups=[
 ];
 export function SupervisorWorkspace({scope,jobs,stations,ready,onControl,onPipeline,onCapacity,onDetail}:{
   scope:OrderScope;jobs:JobOrder[];stations:Workstation[];ready:boolean;
-  onControl:(tab:'DISPATCH'|'RETEST'|'SLA')=>void;onPipeline:()=>void;onCapacity:()=>void;onDetail:(job:JobOrder)=>void;
+  onControl:(tab:'DISPATCH'|'RETEST')=>void;onPipeline:()=>void;onCapacity:()=>void;onDetail:(job:JobOrder)=>void;
 }){
   const now=useServerNow();
   const day=now===undefined?undefined:witaDay(now);

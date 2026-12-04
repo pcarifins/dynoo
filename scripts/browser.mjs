@@ -317,6 +317,7 @@ try {
   await spvWorkspace.getByRole('button',{name:/Pending MRI/}).click();
   await supervisorPage.getByRole('heading',{name:'Retest authorization'}).waitFor();
   await supervisorPage.getByRole('button',{name:'Workstation allocation',exact:true}).click();
+  assert.equal(await supervisorPage.getByRole('button',{name:/SLA working hours/i}).count(),0);
   await supervisorPage.getByRole('combobox',{name:'Workstation for '+orderId}).waitFor();
   await supervisorNav.getByRole('button',{name:'Analytics',exact:true}).click();
   await supervisorPage.getByRole('heading',{name:'Monthly Performance'}).waitFor();

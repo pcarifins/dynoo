@@ -167,7 +167,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
       </div>
 
       {/* 4 KPI Cards (Matches Screenshot 29 and Screenshot 4) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         
         {/* Card 1: Incoming Queue */}
         <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
@@ -208,26 +208,6 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
           <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-slate-900" />
             <span>Ready for checksheet</span>
-          </div>
-        </div>
-
-        {/* Card 3: Leadtime Perf (Avg) */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Leadtime Perf (Avg)</span>
-            <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <Clock className="w-3 h-3 text-slate-500" />
-              <span>Wait → Test</span>
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
-            <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              2h 51m
-            </span>
-          </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-900" />
-            <span>SLA: 4 hours</span>
           </div>
         </div>
 
@@ -276,7 +256,7 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                   <th className="py-3.5 px-4 font-normal">Model & Component</th>
                   <th className="py-3.5 px-4 font-normal">Assembler</th>
                   <th className="py-3.5 px-4 font-normal">Time In (GLT Out)</th>
-                  <th className="py-3.5 px-4 font-normal">Aging Status</th>
+                  <th className="py-3.5 px-4 font-normal">Elapsed Waiting</th>
                   <th className="py-3.5 px-4 font-normal text-center">Performance NG</th>
                 </tr>
               </thead>
@@ -334,24 +314,10 @@ export const PerformanceAreaView: React.FC<PerformanceAreaViewProps> = ({
                       {/* Aging Status */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2">
-                          <span className={`font-medium flex items-center gap-1 ${
-                            aging.isOverdue ? 'text-red-600' : 'text-slate-800'
-                          }`}>
+                          <span className="font-medium flex items-center gap-1 text-slate-800">
                             <Clock className="w-3.5 h-3.5" />
                             <span>{aging.text}</span>
                           </span>
-
-                          {aging.isOverdue ? (
-                            <span className="text-[11px] font-medium text-red-600 bg-red-50 border border-red-200 rounded-full px-2 py-0.2 flex items-center gap-1">
-                              <AlertCircle className="w-3 h-3 text-red-600" />
-                              <span>Overdue</span>
-                            </span>
-                          ) : (
-                            <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.2 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              <span>On Time</span>
-                            </span>
-                          )}
                         </div>
                       </td>
 

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { 
   Plus, 
-  AlertCircle, 
   Clock, 
   X, 
   Check, 
@@ -149,7 +148,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
             >
               <div>
                 
-                {/* Header row: JO Number + Component badge + Overdue / In Queue tag */}
+                {/* Header row: JO Number + Component badge + In Queue tag */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-lg font-bold font-mono text-slate-900">
@@ -160,17 +159,11 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
                     </span>
                   </div>
 
-                  {aging.isOverdue ? (
-                    <span className="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-full px-2.5 py-0.5 flex items-center gap-1 shrink-0">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      <span>Overdue</span>
-                    </span>
-                  ) : (
-                    <span className="text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 shrink-0">
+                                      <span className="text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
                       <span>In Queue</span>
                     </span>
-                  )}
+                  
                 </div>
 
                 <div className="text-xs text-slate-500 mt-1 mb-5">
@@ -193,9 +186,7 @@ export const GltGateView: React.FC<GltGateViewProps> = ({
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-slate-400">Wait Time:</span>
-                    <span className={`flex items-center gap-1 font-medium ${
-                      aging.isOverdue ? 'text-red-600 font-semibold' : 'text-slate-800'
-                    }`}>
+                    <span className="flex items-center gap-1 font-medium text-slate-800">
                       <Clock className="w-3.5 h-3.5" />
                       <span>{aging.text}</span>
                     </span>

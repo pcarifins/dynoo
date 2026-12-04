@@ -25,7 +25,7 @@ export function OperationsOverview({ active, now, finishGltCount, finishPerfCoun
                 {urgentJobs.length} Urgent Priority Tasks in Performance Gate
               </h2>
               <p className="text-xs text-amber-900/80">
-                Immediate testing required to meet delivery SLA.
+                Review urgent jobs and prioritize testing.
               </p>
             </div>
           </div>
