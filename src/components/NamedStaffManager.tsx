@@ -57,7 +57,7 @@ export function NamedStaffManager({managerRole='admin'}:{managerRole?:StaffRole}
   return <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
     <h2 className="text-lg font-bold text-slate-900">Provision workstation / role account</h2>
     <p className="text-sm text-slate-600">No browser registration. Use the standard workshop preset below for all station accounts. QA Master manages workstation accounts. Existing historical identities are preserved. Shared station accounts identify the workstation, not individual people.</p>
-    <BulkStaffSetup disabled={busy} onBusyChange={setBulkBusy}/>
+    <BulkStaffSetup disabled={busy} onBusyChange={setBulkBusy} qaManager={managerRole==='qaMaster'}/>
     <details><summary className="cursor-pointer text-sm font-medium">Add individual account / recover Auth UID</summary>
     <form onSubmit={submit} className="space-y-3"><fieldset disabled={busy||bulkBusy} className="space-y-3">
       <label className="block text-sm">Account label<input className="block w-full rounded border p-2" value={name} required maxLength={120} onChange={e=>setName(e.target.value)}/></label>

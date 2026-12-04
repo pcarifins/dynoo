@@ -7,14 +7,14 @@ import {bulkHeader,parseStaffRoster,initialStaffPassword,workshopRoster,authLogi
 
 type Result=BulkStaffRow&{status:'Created'|'Failed';uid?:string;password?:string;error?:string};
 
-export function BulkStaffSetup({disabled,onBusyChange}:{disabled:boolean;onBusyChange:(busy:boolean)=>void}){
+export function BulkStaffSetup({disabled,onBusyChange,qaManager=false}:{disabled:boolean;onBusyChange:(busy:boolean)=>void;qaManager?:boolean}){
   const [raw,setRaw]=useState('');const [plan,setPlan]=useState<BulkStaffRow[]>([]);
   const [results,setResults]=useState<Result[]>([]);const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');const [progress,setProgress]=useState(0);
   const [reveal,setReveal]=useState('');
   function preview(){
     setError('');setPlan([]);
-    try{setPlan(parseStaffRoster(raw));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
+    try{const rows=parseStaffRoster(raw);if(qaManager&&rows.some(r=>r.role==='qaMaster'))throw Error('QA Master can provision operator and supervisor accounts only.');setPlan(rows);}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
   }
   async function provision(){
     if(!plan.length||busy||disabled)return;
@@ -52,8 +52,8 @@ export function BulkStaffSetup({disabled,onBusyChange}:{disabled:boolean;onBusyC
   }
   return <section className="rounded-xl border bg-white p-4 space-y-3">
     <h3 className="font-bold text-slate-900">Bulk Staff Setup</h3>
-    <p className="text-sm text-slate-600">Load the standard workshop preset to create all 12 accounts at once. No personal name or email required. Edit the roster only when necessary. Each account has a separate password and assigned role/workstation.</p>
-    <button type="button" className="rounded-lg bg-slate-900 text-white px-4 py-2 text-sm" disabled={busy||disabled||results.some(r=>r.password)} onClick={()=>{const preset=workshopRoster();setRaw(preset);setPlan(parseStaffRoster(preset));setError('');}}>Load standard workshop accounts (12)</button>
+    <p className="text-sm text-slate-600">Load the standard workshop preset to provision workstation accounts. No personal name or email required. Edit the roster only when necessary. Each account has a separate password and assigned role/workstation.</p>
+    <button type="button" className="rounded-lg bg-slate-900 text-white px-4 py-2 text-sm" disabled={busy||disabled||results.some(r=>r.password)} onClick={()=>{const roster=parseStaffRoster(workshopRoster()).filter(r=>!qaManager||r.role!=='qaMaster');const preset=[bulkHeader,...roster.map(r=>[r.name,r.username,r.role,r.stationCodes.join(';')].join('\t'))].join('\n');setRaw(preset);setPlan(roster);setError('');}}>Load standard workshop accounts ({qaManager?11:12})</button>
     <button type="button" className="rounded border px-3 py-2 text-sm" disabled={busy||disabled} onClick={async()=>{try{await navigator.clipboard.writeText(bulkHeader);}catch{setError('Clipboard unavailable. Copy the column labels manually.');}}}>Copy Excel header</button>
     <label className="block text-sm">Paste staff roster
       <textarea className="block w-full h-32 mt-1 rounded border p-2 text-sm font-mono" value={raw} disabled={busy||disabled||results.some(r=>r.password)} placeholder={bulkHeader} onChange={e=>{setRaw(e.target.value);setPlan([]);setError('');}}/>
