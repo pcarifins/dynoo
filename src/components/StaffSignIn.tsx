@@ -4,13 +4,14 @@ import { initializeAuth, inMemoryPersistence, updateCurrentUser, connectAuthEmul
 import { manualStaging } from '../services/deployment';
 import { connectionDeadline } from '../services/connection';
 import {authLogin,usernameDomain} from '../services/bulkStaff';
+import { QualityGateHub } from './QualityGateHub';
 
-export function AccessPage({ children }: { children: ReactNode }) {
+export function AccessPage({ children, hub }: { children: ReactNode; hub?: ReactNode }) {
   return (
     <main className="min-h-screen grid place-items-center bg-slate-50 p-4 text-slate-900">
-      <section className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-7 shadow-sm space-y-4">
+      <section className={hub?"w-full max-w-6xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm space-y-5":"w-full max-w-md rounded-xl border border-slate-200 bg-white p-7 shadow-sm space-y-4"}>
         <div className="border-b border-slate-200 pb-4"><p className="text-xs font-bold tracking-widest text-slate-500 uppercase">QA · Workshop control</p><h1 className="text-3xl font-extrabold text-slate-900">DynoDyn <span className="text-slate-500">V2.1</span></h1><p className="text-sm text-slate-600">Quality inspection and testing workspace</p></div>
-        {children}
+        {hub?<div className="grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-6 items-start">{hub}<div className="rounded-xl border border-slate-200 p-4 space-y-4">{children}</div></div>:children}
       </section>
     </main>
   );
@@ -80,7 +81,7 @@ export function StaffSignIn({ auth, sessionError, renewRole }: { auth: Auth; ses
   }
 
   return (
-    <AccessPage>
+    <AccessPage hub={named?<QualityGateHub username={email} disabled={submitting} onChoose={value=>{setEmail(value);setPassword('');setError('');setResetMessage('');}}/>:undefined}>
       {!named && role==='operator' && !auth.currentUser && <button type="button" disabled={submitting} onClick={async()=>{
         setSubmitting(true);
         try {await setPersistence(auth,browserLocalPersistence);await signInAnonymously(auth);}

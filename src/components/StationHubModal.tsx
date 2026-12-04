@@ -36,6 +36,7 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
   const handleQuickJump = (e: React.FormEvent) => {
     e.preventDefault();
     const query = searchCode.trim().toUpperCase();
+    if (!query) return;
     const match = stations.find(
       (s) => s.code.toUpperCase() === query || s.name.toUpperCase().includes(query)
     );
@@ -74,7 +75,7 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
                   DynoDyn Quality Gate
                 </h1>
                 <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full font-medium">
-                  11 Workstations
+                  {stations.length} Authorized terminals
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -181,7 +182,7 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
                 <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-900 tracking-wide uppercase">
                     <Gauge className="w-4 h-4 text-amber-600" />
-                    <span>Engine Dynamometer & Cyl Bays</span>
+                    <span>Engine Test Stations</span>
                   </div>
                   <span className="text-[11px] text-amber-700 bg-amber-50 px-2 py-0.2 rounded-full font-medium">
                     4 Bays
@@ -356,11 +357,8 @@ export const StationHubModal: React.FC<StationHubModalProps> = ({
 
           <div className="flex items-center gap-2 text-[11px]">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span>11 Industrial Nodes Synchronized</span>
-            <span>·</span>
-            <span>Preset b0</span>
-            <span>·</span>
-            <span>React Aria</span>
+            <span>{stations.length} Available terminals</span>
+
           </div>
         </div>
 

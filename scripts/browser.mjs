@@ -106,6 +106,16 @@ try {
   const admin = await provision('admin');
   const operator = await provision('operator', ['GLT-E']);
   const { page: out } = await pageAt(browserOrigin);
+  const hub=out.getByRole('region',{name:'Quality Gate Hub'});
+  await hub.waitFor();
+  assert.equal(await hub.getByRole('button').count(),12);
+  const cylinder=hub.getByRole('region',{name:'Engine Test Stations'}).getByRole('button',{name:'Select TB-CYL',exact:true});
+  await cylinder.click();
+  assert.equal(await out.getByLabel('Username or existing email').inputValue(),'opt-tb-cyl');
+  assert.equal(await out.getByLabel('Password',{exact:true}).inputValue(),'');
+  assert.equal(await hub.getByRole('region',{name:'Power Train & Bench Stations'}).getByRole('button').count(),4);
+  assert.equal(await hub.getByRole('region',{name:'GLT Inspection Gates'}).getByRole('button').count(),2);
+  console.log('PASS Quality Gate Hub groups and username-only selection');
   await login(out, unprovisioned.email);
   await out.getByRole('alert').filter({ hasText: /no active staff profile/ }).waitFor();
   await out.getByRole('button', { name: 'Sign out' }).click();

@@ -2,7 +2,7 @@ name: DynoDyn Validation
 on:
   workflow_dispatch:
   push:
-    branches: [develop]
+    branches: [develop, refactor/lean-ui]
 permissions:
   contents: read
 jobs:
