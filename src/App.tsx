@@ -12,6 +12,7 @@ import { GltWorkspace } from './components/GltWorkspace';
 import { PerformanceAreaView } from './components/PerformanceAreaView';
 import { PerformanceWorkspace } from './components/PerformanceWorkspace';
 import { SupervisorDispatchView } from './components/SupervisorDispatchView';
+import { SupervisorWorkspace } from './components/SupervisorWorkspace';
 import { RetestReview } from './components/RetestReview';
 import { ServerClock } from './components/ProcessTiming';
 import { AdminCenter } from './components/AdminCenter';
@@ -320,6 +321,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const [stationCode, setStationCode] = useState('');
   const [view, setView] = useState(profile.role === 'operator' ? 'station' : profile.role === 'qaMaster' ? 'qamaster' : 'dashboard');
   const confirmed = useRef<Partial<Record<Feed, FeedEvent>>>({});
+  const [dispatchTab,setDispatchTab]=useState<'DISPATCH'|'RETEST'|'SLA'>('DISPATCH');
   const [starting,setStarting]=useState(false);
   const [lastSync,setLastSync]=useState(0);
   const [stationHub, setStationHub] = useState(false);
@@ -416,6 +418,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
     if ((next === 'supervisor' || next === 'retest') && !canDispatch) return;
     if (performanceOperator && (next==='glt' || next==='dashboard')) next='station';
     if (next === 'qamaster' && !canManageTemplates) return;
+    if(next==='supervisor')setDispatchTab('DISPATCH');
     setView(next);
   }
 
@@ -512,7 +515,9 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
         {actionMessage && <p role="status" className="text-sm text-emerald-700">{actionMessage}</p>}
         {synced && !workstations.length && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900">A DynoDyn administrator must initialize the workstations before testing.</p>}
 
-        {view === 'dashboard' && !performanceOperator && <Suspense fallback={<p>Loading dashboard…</p>}><DashboardView scope={scope} activeOrders={rows('activeOrders')} workstations={workstations}
+        {view==='dashboard' && profile.role==='supervisor' && <SupervisorWorkspace scope={scope} jobs={jobOrders} stations={workstations} ready={synced&&online&&!pending}
+          onControl={tab=>{setDispatchTab(tab);setView('supervisor');}} onPipeline={()=>selectView('pipeline')} onCapacity={()=>selectView('capacity')} onDetail={setHistoryOrder}/>}
+        {(view === 'analytics' && profile.role==='supervisor' || view === 'dashboard' && profile.role!=='supervisor') && !performanceOperator && <Suspense fallback={<p>Loading dashboard…</p>}><DashboardView scope={scope} activeOrders={rows('activeOrders')} workstations={workstations}
           activeReady={!!feeds.activeOrders && 'rows' in feeds.activeOrders} synced={synced && online}
           onNavigateToGlt={() => selectView('glt')} onNavigateToPerf={() => selectView('performance')}
           onOpenNewJo={receiveGroup ? openReceiving : undefined} onNavigateToCapacity={() => selectView('capacity')} /></Suspense>}
@@ -534,7 +539,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
         {view === 'performance' && (!canOperate || (perfOrder && !perfOrder.productId && perfOrder.inspectionMode!=='manual')) && <PerformanceAreaView uid={uid} key={currentStation.code} jobOrders={operatorJobs}
           workstations={canOperate ? availableStations : workstations} templates={templates} currentStation={currentStation}
           canSubmit={canOperate} hideQueue={canOperate} selectedJoForPerf={(perfOrder?.productId || perfOrder?.inspectionMode === 'manual') ? null : perfOrder} onSelectJoForPerf={setPerfOrder} />}
-        {view === 'supervisor' && canDispatch && <SupervisorDispatchView jobOrders={jobOrders} workstations={workstations} />}
+        {view === 'supervisor' && canDispatch && <SupervisorDispatchView key={dispatchTab} initialTab={dispatchTab} jobOrders={jobOrders} workstations={workstations} onDetail={setHistoryOrder} />}
         {view === 'retest' && canDispatch && <RetestReview jobs={jobOrders.filter((job) => ['Retest Review', 'MRI Review'].includes(job.status))} />}
         {view === 'qamaster' && canManageTemplates && <AdminCenter role={profile.role} uid={uid} stations={workstations} />}
         </fieldset>

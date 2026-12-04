@@ -5,12 +5,15 @@ import {standardRoomCodes} from '../services/roomMaster';
 import { Calendar, Clock, Plus, SlidersHorizontal } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import { allocateWorkstation } from '../services/db';
+import { RetestReview } from './RetestReview';
 
-export function SupervisorDispatchView({ jobOrders, workstations }: {
+export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DISPATCH', onDetail }: {
   jobOrders: JobOrder[];
   workstations: Workstation[];
+  initialTab?: 'DISPATCH'|'RETEST'|'SLA';
+  onDetail?: (job:JobOrder)=>void;
 }) {
-  const [activeTab, setActiveTab] = useState<'DISPATCH' | 'SLA'>('DISPATCH');
+  const [activeTab, setActiveTab] = useState<'DISPATCH' | 'RETEST' | 'SLA'>(initialTab);
   const [overrideDate, setOverrideDate] = useState('');
   const [overrideType, setOverrideType] = useState('Holiday (Zero Hours)');
   const [overrideDesc, setOverrideDesc] = useState('');
@@ -66,6 +69,8 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
     setOverrideDesc('');
   }
 
+  const reviewOrders=jobOrders.filter(job=>['MRI Review','Retest Review'].includes(job.status));
+  const load=(code:string)=>jobOrders.filter(j=>j.status==='In Performance'&&j.assignedStationCode===code).length;
   const readyOrders = jobOrders.filter((job) => job.status === 'In Performance' && (job.gltStatus === 'GOOD' || job.route === 'Direct Cylinder') &&
     [job.joNumber, job.model, job.componentName].some((value) => value.toLowerCase().includes(searchQuery.trim().toLowerCase())));
 
@@ -73,9 +78,10 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
     <div className="space-y-6">
       <header className="flex flex-wrap justify-between gap-3">
         <h1 className="flex items-center gap-2 font-bold text-2xl"><SlidersHorizontal className="h-6 w-6" /> Supervisor Control Center</h1>
-        <div className="flex gap-2 text-sm">
+        <div className="flex flex-wrap gap-2 text-sm">
           <button type="button" onClick={() => setActiveTab('DISPATCH')} aria-pressed={activeTab === 'DISPATCH'}
             className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-slate-200">Workstation allocation</button>
+          <button type="button" onClick={() => setActiveTab('RETEST')} aria-pressed={activeTab === 'RETEST'} className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-slate-200">MRI / Retest ({reviewOrders.length})</button>
           <button type="button" onClick={() => setActiveTab('SLA')} aria-pressed={activeTab === 'SLA'}
             className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-slate-200">SLA working hours</button>
         </div>
@@ -87,6 +93,7 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
             <input className="mt-1 block w-full max-w-md rounded-md border border-slate-300 p-2"
               value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="JO number, model or component" />
           </label>
+          <p className="text-xs text-slate-600">Recommendation uses compatible, non-maintenance stations ranked by observed assigned JO load. Supervisor must verify capability and approve each assignment; no automatic allocation.</p>
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {!readyOrders.length && <p className="text-sm text-slate-600">No matching job orders are awaiting performance testing.</p>}
           {readyOrders.map((job) => {
@@ -95,12 +102,14 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
               ['Engine Dynamometer Bays', 'Power Train & Bench Stations'].includes(station.category) &&
               (job.route==='Direct Cylinder' ? station.code==='TB-CYL' : station.compatibleGroups.includes(job.group)) &&
               (!job.compatibilityRequired || (mappingReady && !!policy?.codes.includes(station.code))));
+            const recommendation = !job.assignedStationCode&&!job.activeTest ? [...stations].sort((a,b)=>load(a.code)-load(b.code)||a.code.localeCompare(b.code))[0] : undefined;
             const choice = selections[job.id] ?? job.assignedStationCode ?? '';
             return (
               <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
                 <div>
-                  <p className="font-semibold">{job.joNumber} · {job.componentName}</p>
+                  {onDetail?<button type="button" className="font-semibold underline text-left" onClick={()=>onDetail(job)}>{job.joNumber} · {job.componentName}</button>:<p className="font-semibold">{job.joNumber} · {job.componentName}</p>}
                   <p className="text-slate-600">{job.assignedStation || 'Unassigned'}</p>
+                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO <button type="button" className="ml-1 underline" onClick={()=>setSelections(prev=>({...prev,[job.id]:recommendation.code}))}>Use suggestion</button></p>}
                   {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}
                 </div>
                 <div className="flex items-center gap-2">
@@ -119,6 +128,8 @@ export function SupervisorDispatchView({ jobOrders, workstations }: {
             );
           })}
         </section>
+      ) : activeTab==='RETEST' ? (
+        <RetestReview jobs={reviewOrders} onDetail={onDetail}/>
       ) : (
         /* SLA Working Hours View */
         <div className="space-y-6">
