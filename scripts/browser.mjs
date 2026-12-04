@@ -305,6 +305,17 @@ try {
   await qmPage.getByLabel('Record fields (JSON)',{exact:true}).waitFor();
   assert.deepEqual(await qmNav.getByRole('button').allTextContents(),['Product Master','Checksheet','Assembler Master']);
   console.log('PASS QA Master three-category navigation, GLT and Dyno & TB linked standards and contextual editing');
+  await qmPage.getByRole('button',{name:'Capacity',exact:true}).click();
+  await qmPage.locator('.capacity-grid').waitFor();
+  assert.equal(await qmPage.locator('.capacity-grid article').count(),10);
+  await qmPage.getByText('qaMaster account',{exact:true}).click();
+  await qmPage.getByRole('button',{name:'Administration',exact:true}).click();
+  await qmPage.getByRole('heading',{name:'Provision workstation / role account'}).waitFor();
+  await qmPage.getByRole('button',{name:'Load standard workshop accounts (11)',exact:true}).click();
+  await qmPage.getByText('11 valid rows · Review before creating').waitFor();
+  await qmPage.getByRole('heading',{name:'Workstation and role accounts'}).waitFor();
+  console.log('PASS QA Master integrated monitoring and administrative workspace with limited roster');
+
   const supervisor=await provision('supervisor');
   const {page:supervisorPage}=await pageAt(browserOrigin);
   await login(supervisorPage,supervisor.email);
