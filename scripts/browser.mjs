@@ -304,7 +304,7 @@ try {
   await stationSelect.locator('option[value="D1"]').waitFor({state:'attached'});
   await stationSelect.selectOption('D1');
   await adminPage.getByLabel('Queue for '+orderId,{exact:true}).waitFor();
-  await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();
+  const assign=stationSelect.locator('..').getByRole('button',{name:'Assign',exact:true});if(await assign.isEnabled())await assign.click();
   await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();
   const qm=await provision('qaMaster');
   const {page:qmPage}=await pageAt(browserOrigin);
@@ -408,6 +408,8 @@ try {
   await spvWorkspace.waitFor();
   await spvWorkspace.getByRole('button',{name:'Live Capacity / Fullscreen'}).click();
   await supervisorPage.getByRole('heading',{name:'DynoDyn | LIVE TESTING CAPACITY'}).waitFor();
+  await supervisorPage.getByRole('region',{name:'Monthly testing output'}).waitFor();
+  assert.equal(await supervisorPage.getByText('Received today',{exact:true}).count(),0);
   await supervisorPage.getByRole('button',{name:'Switch to light mode'}).click();
   await supervisorPage.locator('.capacity-board.capacity-light').waitFor();
   await supervisorPage.getByRole('button',{name:'Switch to dark mode'}).click();

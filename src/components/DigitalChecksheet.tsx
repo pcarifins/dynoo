@@ -15,7 +15,7 @@ export function DigitalChecksheet({selected,current,station,uid,process,close}:{
  const revisionId=current?.activeTest?.sheetRevisionId;
  const manual=selected.inspectionMode==='manual';
  const [sheet,setSheet]=useState<Sheet>();const [reference,setReference]=useState<Ref>();
- const [loading,setLoading]=useState(false);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+ const [loading,setLoading]=useState(!!revisionId||(manual&&!!selected.productId));const [error,setError]=useState('');const [busy,setBusy]=useState(false);
  const [answers,setAnswers]=useState<Record<string,string>>({});const [paper,setPaper]=useState<Record<string,string>>({});
  const [notes,setNotes]=useState('');const [paperConfirmed,setPaperConfirmed]=useState(false);
  const [photo,setPhoto]=useState('');const [photoBusy,setPhotoBusy]=useState(false);const [photoError,setPhotoError]=useState('');

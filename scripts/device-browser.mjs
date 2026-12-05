@@ -102,7 +102,9 @@ try {
   await page.getByRole('region',{name:'Active GLT'}).getByText('WORKSHOP-UI',{exact:true}).waitFor();
   await page.getByRole('region',{name:'Active GLT'}).getByRole('button',{name:'Continue testing'}).click();
   const run=page.getByRole('dialog');
+  await run.getByRole('heading',{name:'Checking points',exact:true}).waitFor();
   await run.getByText('Loading checksheet…').waitFor({state:'hidden'});
+  await run.locator('[role="group"], input[type="checkbox"]').first().waitFor();
   const choices=run.locator('[role="group"]');
   for(let i=0;i<await choices.count();i++)await choices.nth(i).getByRole('button',{name:'GOOD',exact:true}).click();
   const paper=run.getByLabel('Approved paper checksheet completed');if(await paper.count())await paper.check();
