@@ -32,6 +32,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   const [reload, setReload] = useState(0);
   const [masterName,setMasterName]=useState('');
   const [masterActive,setMasterActive]=useState(true);
+  const [assemblerGroups,setAssemblerGroups]=useState<string[]>([]);
   const isQa=role==='qaMaster'&&!administration;
   const sheetTabs=['catalogTemplates','catalogStandards','catalogRelationships'];
   const inSheet=isQa&&sheetTabs.includes(tab);
@@ -67,7 +68,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   }, [db, tab, reload, staff, workstation, roomMaster]);
 
   function edit(row?: DocumentData) {
-    setSelected(row); setId(row?.id ?? ''); setReviewed(false);setMasterName(row?.name??'');setMasterActive(row?.active!==false);
+    setSelected(row); setId(row?.id ?? ''); setReviewed(false);setMasterName(row?.name??'');setMasterActive(row?.active!==false);setAssemblerGroups(Array.isArray(row?.assemblerGroups)?row.assemblerGroups:row?['ENG','PT','CYL']:[]);
     const { updatedAt: _time, ...fields } = row ?? {};
     setContent(JSON.stringify(fields, null, 2));
   }
@@ -80,7 +81,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   }
 
   const records: DocumentData[] = workstation ? stations : rows;
-  const entries = records.filter(row=>!groupFilter||row.compGroup===groupFilter).filter((row) => [row.id, row.name, row.displayName, row.unitModel, row.component]
+  const entries = records.filter(row=>!groupFilter||(tab==='catalogAssemblers'?(!Array.isArray(row.assemblerGroups)||row.assemblerGroups.includes(groupFilter)):row.compGroup===groupFilter)).filter((row) => [row.id, row.name, row.displayName, row.unitModel, row.component]
     .some((value) => typeof value === 'string' && value.toLowerCase().includes(search.toLowerCase())));
   const pages=Math.max(1,Math.ceil(entries.length/20));
   const visiblePage=Math.min(page,pages-1);
@@ -122,14 +123,14 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
     {!staff && !roomMaster && (!inSheet || !!id) && <div className={inSheet?'space-y-3':'grid gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]'}>
       <div className={inSheet?"hidden":"space-y-2"}>
         <input aria-label="Filter master records" placeholder="Filter master records" value={search} onChange={(event) => {setSearch(event.target.value);setPage(0);}} className="w-full rounded border p-2 text-sm" />
-        {tab==='catalogProducts'&&<label className="block text-xs">Component group<select className="block w-full rounded border p-2 text-sm" value={groupFilter} onChange={e=>{setGroupFilter(e.target.value);setPage(0);}}><option value="">All groups</option>{['Engine','PT-PPM','Cylinder'].map(g=><option key={g}>{g}</option>)}</select></label>}
+        {(tab==='catalogProducts'||tab==='catalogAssemblers')&&<label className="block text-xs">Component group<select className="block w-full rounded border p-2 text-sm" value={groupFilter} onChange={e=>{setGroupFilter(e.target.value);setPage(0);}}><option value="">All groups</option>{(tab==='catalogAssemblers'?['ENG','PT','CYL']:['Engine','PT-PPM','Cylinder']).map(g=><option key={g}>{g}</option>)}</select></label>}
         <p className="text-xs text-slate-500">{entries.length} records · page {visiblePage+1} / {pages}</p>
         <div className="max-h-[30rem] space-y-1 overflow-auto">
           {!entries.length && <p className="p-2 text-sm">No matching records.</p>}
           {entries.slice(visiblePage*20,(visiblePage+1)*20).map((row) => <button className={'block w-full rounded border p-2 text-left text-sm '+(selected?.id===row.id?'bg-slate-100 border-slate-500':'bg-white')} key={row.id}
             onClick={() => edit(row)} disabled={busy}>
             {row.name ?? row.displayName ?? row.component ?? row.id} {row.unitModel ?? ''}{row.role ? ` · ${row.role}` : ''}
-            {row.revision ? ` · draft r${row.revision}` : ''}
+            {tab==='catalogAssemblers'?' · '+(Array.isArray(row.assemblerGroups)?row.assemblerGroups.join(' / '):'All groups (legacy)'):''}{row.revision ? ` · draft r${row.revision}` : ''}
           </button>)}
         </div>
         <div className="flex gap-2"><button type="button" className="rounded border px-2 py-1 text-sm disabled:opacity-40" disabled={visiblePage===0} onClick={()=>setPage(visiblePage-1)}>Previous</button><button type="button" className="rounded border px-2 py-1 text-sm disabled:opacity-40" disabled={visiblePage+1>=pages} onClick={()=>setPage(visiblePage+1)}>Next</button></div>
@@ -142,10 +143,11 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
         }}>{workstation ? 'New workstation' : 'New draft'}</button>}
         {simpleMaster && <div className="space-y-3 rounded-xl bg-slate-50 p-4"><h2 className="font-semibold">{tab==='catalogAssemblers'?'Assembler':'Customer'} details</h2>
           <label className="block text-sm">Name<input className="block w-full rounded border p-2" value={masterName} maxLength={120} onChange={e=>setMasterName(e.target.value)} /></label>
+          {tab==='catalogAssemblers'&&<fieldset className="rounded border p-3 space-y-2"><legend className="text-sm font-semibold">Assembly group</legend><p className="text-xs text-slate-500">Select one or more areas. Existing ungrouped records remain visible in all areas until reviewed.</p><div className="flex flex-wrap gap-4">{[['ENG','Engine'],['PT','Power Train'],['CYL','Cylinder']].map(([code,label])=><label key={code} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={assemblerGroups.includes(code)} onChange={e=>setAssemblerGroups(old=>e.target.checked?[...old,code]:old.filter(v=>v!==code))}/>{label}</label>)}</div></fieldset>}
           <label className="flex gap-2"><input type="checkbox" checked={masterActive} onChange={e=>setMasterActive(e.target.checked)}/>Active in receiving dropdown</label>
-          <button className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50" disabled={busy||!masterName.trim()} onClick={()=>void action(async()=>{
+          <button className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50" disabled={busy||!masterName.trim()||(tab==='catalogAssemblers'&&!assemblerGroups.length)} onClick={()=>void action(async()=>{
             const name=masterName.trim(); const key=selected?.id??('master-'+crypto.randomUUID());
-            await saveDraft(db,tab as CatalogCollection,key,{name,active:masterActive},selected?.revision??0);
+            await saveDraft(db,tab as CatalogCollection,key,{name,active:masterActive,...(tab==='catalogAssemblers'?{assemblerGroups}: {})},selected?.revision??0);
           },'Master record saved.')}>Save master record</button></div>}
         {selected&&['catalogProducts','catalogTemplates'].includes(tab)&&<button type="button" disabled={busy} className="rounded border px-3 py-2 text-sm" onClick={()=>{const {id:_id,revision:_rev,updatedAt:_time,status:_status,sourceCommit:_source,...copy}=JSON.parse(content);edit();setId((tab==='catalogProducts'?'pm-':'tmpl-')+crypto.randomUUID());setContent(JSON.stringify(tab==='catalogProducts'?{...copy,unitModel:'',code:'',modelName:''}:{...copy,name:copy.name+' (copy)',compatibleProductIds:[]},null,2));}}>{tab==='catalogProducts'?'Clone product':'Clone template'}</button>}
         {visual&&id&&<><p className="text-xs text-slate-500">{selected?'Draft revision '+selected.revision:'New draft'} · ID: {id}</p><VisualMasterEditor key={tab+id} kind={tab} data={visualData} onChange={v=>{setContent(JSON.stringify(v,null,2));setReviewed(false);}} links={linked} disabled={busy}/><button type="button" className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-40" disabled={busy||!linkReady} onClick={()=>void action(async()=>{const data=JSON.parse(content);validateVisualMaster(tab,data,linked,id);let key=id;if(tab==='catalogRelationships'){key=data.productId+'--'+data.process;if(selected&&key!==id)throw Error('Create a new relationship to change its product or process.');}await saveDraft(db,tab as CatalogCollection,key,data,selected?.revision??0);},'Draft saved.')}>Save draft</button> <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={()=>edit()}>Cancel</button></>}

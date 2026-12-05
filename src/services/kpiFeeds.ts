@@ -75,3 +75,14 @@ export async function loadAttemptOrders(db: Firestore, ids: string[], scope: Ord
   }
   return jobs;
 }
+
+export type MonthlyOutput={month:string;ready:boolean;counts:{ENG:number;PT:number;CYL:number};error?:string};
+export function subscribeMonthlyOutput(db:Firestore,month:string,scope:OrderScope,next:(value:MonthlyOutput)=>void){
+ const from=Date.parse(month+'-01T00:00:00+08:00');const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);const to=d.getTime()-8*3600000;
+ const slots=new Map<number,{rows:QueryDocumentSnapshot[];ready:boolean}>();let error:string|undefined;
+ const ranges:number[][]=[];for(let start=from;start<to;start+=7*86400000)ranges.push([start,Math.min(to,start+7*86400000)]);
+ const requests=ranges.flatMap(([a,b])=>operationalSlices(collection(db,'jobOrders'),scope==='manual'?'joNumber':documentId(),[where('completedAt','>=',Timestamp.fromMillis(a)),where('completedAt','<',Timestamp.fromMillis(b)),orderBy('completedAt','desc'),...(scope==='manual'?[orderBy('joNumber','desc')]:[]),orderBy(documentId(),'desc'),limit(500)],scope));
+ const emit=()=>{const counts={ENG:0,PT:0,CYL:0};const seen=new Set<string>();for(const slot of slots.values())for(const row of slot.rows){if(seen.has(row.id)||row.metadata.hasPendingWrites)continue;seen.add(row.id);const job=row.data();if(!inScope(row.id,scope)||job.status!=='Done'||job.performanceStatus!=='GOOD')continue;counts[job.route==='Direct Cylinder'?'CYL':job.group==='Engine'?'ENG':'PT']++;}const partial=[...slots.values()].some(s=>s.rows.length===500);next({month,counts,ready:!error&&!partial&&slots.size===requests.length&&[...slots.values()].every(s=>s.ready),error:error??(partial?'Monthly output exceeds reporting limit':'')});};
+ const stops=requests.map((q,i)=>onSnapshot(q,{includeMetadataChanges:true},snap=>{slots.set(i,{rows:snap.docs,ready:!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites});emit();},cause=>{error=cause.message;emit();}));
+ return ()=>stops.forEach(stop=>stop());
+}

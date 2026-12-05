@@ -37,8 +37,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [ready, setReady] = useState(false);
   const [productId, setProductId] = useState('');
   const [assembler, setAssembler] = useState('');
-  const [customers,setCustomers]=useState<{id:string;name:string}[]>([]);
-  const [customer,setCustomer]=useState('');
+  const family=direct?'CYL':fixedGroup==='Engine'?'ENG':'PT';
   const product = catalog.find((entry) => entry.id === productId && entry.unitModel===model);
   const models=[...new Set(catalog.map(p=>p.unitModel))].sort();
   const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
@@ -49,14 +48,13 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
-    setReady(false); setErrorMsg(''); setProductId(''); setModel(''); setSearch('');
+    setReady(false); setErrorMsg(''); setProductId(''); setModel(''); setSearch('');setAssembler('');
     const { db } = getFirebase();
     Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
-      getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial')),listCatalog(db,'catalogCustomers')]).then(([products, staff, config, trial, customerRows]) => {
+      getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
       if (!alive) return;
       setCatalog(receivingProducts(products as Product[],fixedGroup,false,direct));
-      setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string') as { id: string; name: string }[]);
-      setCustomers(customerRows.filter(entry=>entry.active && typeof entry.name==='string') as {id:string;name:string}[]);
+      setAssemblers(staff.filter((entry) => entry.active && typeof entry.name === 'string' && (!Array.isArray(entry.assemblerGroups)||entry.assemblerGroups.includes(family))) as { id: string; name: string }[]);
       setCore(trial.data()?.enabled === true);
       setCatalogRequired(trial.data()?.enabled !== true && config.data()?.enabled === true);
       setReady(true);
@@ -89,7 +87,6 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
         joNumber: joNumber.trim(),
         expectedManual: useManual,
         receivingStationCode,
-        customer,
         productId: product.id,
         assemblyDate,
         group: fixedGroup,
@@ -101,7 +98,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       });
 
       setJoNumber('');
-      setSerialNumber('');setAssembler('');setCustomer('');
+      setSerialNumber('');setAssembler('');
       onClose();
     } catch (err: any) {
       console.error('Error in JO registration:', err);
@@ -113,7 +110,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-150">
         
         {/* Header */}
         <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
@@ -152,18 +149,6 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
           
           {/* JO Number & Group */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="block text-sm">Assembler
-              <select className="block w-full rounded border p-2" value={assembler} onChange={(event) => setAssembler(event.target.value)}>
-                <option value="">Select assembler</option>
-                {assemblers.map((entry) => <option key={entry.id}>{entry.name}</option>)}
-              </select>
-            </label>
-            <label className="block text-sm">Customer
-              <select className="block w-full rounded border p-2" value={customer} onChange={e=>setCustomer(e.target.value)}>
-                <option value="">Select customer</option>{customers.map(entry=><option key={entry.id}>{entry.name}</option>)}
-              </select>
-              {!customers.length && <span className="text-xs text-slate-500">Customer Master is empty; optional during trial.</span>}
-            </label>
             <div>
               <label className="block text-xs font-bold text-slate-900 mb-1">
                 Job Order (JO) Number *
@@ -187,9 +172,14 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             <label className="block text-xs font-bold">Search component / model
               <input className="block w-full rounded border p-2 mt-1" placeholder="Search HD785-7, TORQFLOW..." value={search} onChange={e=>{setSearch(e.target.value);setModel('');setProductId('');}}/>
             </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-sm">Assembler · {family}
+              <select aria-label="Assembler" className="block w-full rounded border p-2" value={assembler} onChange={e=>setAssembler(e.target.value)}><option value="">Select assembler</option>{assemblers.map(entry=><option key={entry.id}>{entry.name}</option>)}</select>
+              {!assemblers.length&&<span className="text-xs text-slate-500">No active {family} assembler registered.</span>}
+            </label>
             <label className="block text-sm">Actual assembly date (WITA)
               <input type="date" required value={assemblyDate} onChange={e=>setAssemblyDate(e.target.value)} className="block w-full rounded border p-2"/>
-            </label>
+            </label></div>
             <label className="block text-sm">Unit Model
               <select aria-label="Unit Model" className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>
                 <option value="">Select unit model</option>{filteredModels.map(m=><option key={m}>{m}</option>)}
