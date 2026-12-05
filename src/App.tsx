@@ -337,10 +337,14 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const operatorHistory=profile.role==='operator';
   const historyNeeded=operatorHistory&&view==='pipeline';
   // Keep full visibility for pipeline, multi-station profiles and legacy manual sessions.
-  const onlyCode=operatorHistory&&scope==='operations'&&profile.stationCodes.length===1&&view!=='pipeline'&&view!=='capacity'?profile.stationCodes[0]:undefined;
+  const onlyCode=operatorHistory&&scope==='operations'&&profile.stationCodes.length===1&&view!=='capacity'&&(view!=='pipeline'||!profile.stationCodes[0]?.startsWith('GLT-'))?profile.stationCodes[0]:undefined;
   const activeField=onlyCode?.startsWith('GLT-')?'group':'assignedStationCode';
   const activeValue=onlyCode==='GLT-E'?'Engine':onlyCode==='GLT-PT'?'Power Train':onlyCode;
-  useEffect(() => subscribeWorkspace((event) => {
+  const activeScopeKey=JSON.stringify([scope,activeField,activeValue??'all']);
+  const [activeScopeReady,setActiveScopeReady]=useState('');
+  const subscribedScope=useRef('');
+  const previouslySynced=useRef(false);
+  function applyFeed(event:FeedEvent) {
     if ('error' in event) delete confirmed.current[event.feed];
     else if (!event.fromCache && !event.pending) {
       confirmed.current[event.feed]=event;
@@ -350,9 +354,21 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
       if (saved && 'rows' in saved) event={...saved,fromCache:true,pending:event.pending};
     }
     setFeeds((previous) => ({ ...previous, [event.feed]: event }));
-  }, undefined, scope,operatorHistory?'active':'all',activeValue?{field:activeField,value:activeValue}:undefined), [retry, scope,operatorHistory,activeField,activeValue]);
+  }
+  useEffect(()=>subscribeWorkspace(applyFeed,undefined,scope,'masters'),[retry,scope]);
   useEffect(()=>{
-    if(!operatorHistory)return;
+    if(subscribedScope.current!==activeScopeKey){
+      subscribedScope.current=activeScopeKey;previouslySynced.current=false;delete confirmed.current.activeOrders;
+      setFeeds(prev=>{const next={...prev};delete next.activeOrders;return next;});
+    }
+    return subscribeWorkspace(event=>{
+      if(event.feed==='activeOrders'&&!('error' in event)&&!event.fromCache&&!event.pending)setActiveScopeReady(activeScopeKey);
+      applyFeed(event);
+    },undefined,scope,'activeJobs',activeValue?{field:activeField,value:activeValue}:undefined);
+  },[retry,scope,activeScopeKey]);
+  useEffect(()=>{
+    if(!operatorHistory)return subscribeWorkspace(applyFeed,undefined,scope,'history');
+    previouslySynced.current=false;
     if(!historyNeeded){delete confirmed.current.completedOrders;setFeeds(prev=>({...prev,completedOrders:{feed:'completedOrders',rows:[],fromCache:false,pending:false}}));return;}
     setFeeds(prev=>{const next={...prev};delete next.completedOrders;return next;});
     return subscribeWorkspace(event=>{
@@ -401,14 +417,13 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const feedValues = Object.values(feeds);
   const failed = feedValues.filter((event) => 'error' in event);
   const pending = pendingWrites > 0 || feedValues.some((event) => 'pending' in event && event.pending);
-  const synced = feedValues.length === Object.keys(feedNames).length &&
+  const synced = activeScopeReady===activeScopeKey&&feedValues.length === Object.keys(feedNames).length &&
     feedValues.every((event) => 'fromCache' in event && !event.fromCache && !event.pending);
   const serverTime=useServerNow();
   useEffect(()=>{
     if(failed.length){snapshot.current=null;return;}
     if(online && synced && serverTime!==undefined) snapshot.current={uid,jobs:operatorJobs,stations:workstations,sync:lastSync,server:serverTime,tick:performance.now()};
   },[feeds,serverTime,online,synced,uid,currentStation.code]);
-  const previouslySynced=useRef(false);
   const cached = feedValues.some((event) => 'fromCache' in event && event.fromCache);
   useEffect(()=>{
     if(synced)previouslySynced.current=true;

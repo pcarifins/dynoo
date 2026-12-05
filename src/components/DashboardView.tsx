@@ -79,12 +79,12 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
   const [agingPage, setAgingPage] = useState(0);
   const now = useServerNow();
   useEffect(()=>{
-    if(!synced)return;
+    if(!synced||!feed.loading)return;
     const uid=auth.currentUser?.uid;if(!uid)return;
     let alive=true;
     loadKpiSnapshot(db,range,scope,uid,forceRefresh).then(value=>{if(alive&&auth.currentUser?.uid===uid)setFeed(value);},cause=>{if(alive)setFeed({...emptyKpiFeed,loading:false,error:String(cause.message??cause)});});
     return()=>{alive=false;};
-  },[db,auth,range,scope,forceRefresh,synced]);
+  },[db,auth,range,scope,forceRefresh,synced,feed.loading]);
 
   const known = new Set([...activeOrders, ...feed.data.received, ...feed.data.completed].map((job) => job.id));
   const missing = [...new Set(feed.data.attempts.map((attempt) => attempt.joId))]

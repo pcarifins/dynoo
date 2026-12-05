@@ -65,7 +65,7 @@ export type FeedEvent = { [K in Feed]:
 
 export const recentHistoryLimit = 100;
 
-export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db, scope: OrderScope = 'operations', mode:'all'|'active'|'history'='all',activeFilter?:{field:'group'|'assignedStationCode';value:string}) {
+export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db, scope: OrderScope = 'operations', mode:'all'|'active'|'history'|'activeJobs'|'masters'='all',activeFilter?:{field:'group'|'assignedStationCode';value:string}) {
   const jobs = collection(db, 'jobOrders');
 
   function listen<K extends Feed>(feed: K, source: Query, map: (doc: QueryDocumentSnapshot) => FeedData[K][number]) {
@@ -98,10 +98,10 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
     }, error => { failed=true; onEvent({feed,error:error.message}); }));
   }
   const subscriptions = [
-    ...(mode==='active'?[]:subscribeJobs('completedOrders', [where('status','==','Done'), orderBy('completedAt','desc'),
+    ...(mode!=='all'&&mode!=='history'?[]:subscribeJobs('completedOrders', [where('status','==','Done'), orderBy('completedAt','desc'),
       ...(scope === 'manual' ? [orderBy('joNumber','desc')] : []),orderBy(documentId(),'desc'),limit(recentHistoryLimit)])),
-    ...(mode==='history'?[]:[...subscribeJobs('activeOrders', [where('status','in',['In GLT','In Performance','MRI Review','Retest Review']),...(activeFilter?[where(activeFilter.field,'==',activeFilter.value)]:[])]),
-    listen('workstations', collection(db, 'workstations'), entity<Workstation>),
+    ...(mode==='history'||mode==='masters'?[]:subscribeJobs('activeOrders', [where('status','in',['In GLT','In Performance','MRI Review','Retest Review']),...(activeFilter?[where(activeFilter.field,'==',activeFilter.value)]:[])])),
+    ...(mode==='history'||mode==='activeJobs'?[]:[listen('workstations', collection(db, 'workstations'), entity<Workstation>),
     listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>)]),
   ];
   return () => subscriptions.forEach((stop) => stop());
