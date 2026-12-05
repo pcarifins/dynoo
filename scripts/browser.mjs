@@ -326,6 +326,12 @@ try {
   await qmPage.getByRole('button',{name:'Load standard workshop accounts (11)',exact:true}).click();
   await qmPage.getByText('11 valid rows · Review before creating').waitFor();
   await qmPage.getByRole('heading',{name:'Workstation and role accounts'}).waitFor();
+  const staffRow=qmPage.locator('div.rounded-lg.bg-white.border').filter({has:qmPage.getByText('OPT GLT Eng',{exact:true})}).filter({has:qmPage.getByRole('button',{name:'Edit account',exact:true})}).first();
+  await staffRow.getByRole('button',{name:'Edit account',exact:true}).click();
+  await staffRow.getByLabel('Edit account label').fill('OPT GLT Eng updated');
+  await staffRow.getByRole('button',{name:'Save account',exact:true}).click();
+  await qmPage.getByText('Account profile updated; UID retained.',{exact:true}).waitFor();
+  await qmPage.getByText('OPT GLT Eng updated',{exact:true}).waitFor();
   console.log('PASS QA Master integrated monitoring and administrative workspace with limited roster');
 
   const supervisor=await provision('supervisor');

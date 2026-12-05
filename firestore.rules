@@ -607,7 +607,9 @@ service cloud.firestore {
         !resource.data.get('manualOnly',false) && !resource.data.get('uatOnly',false) &&
         namedStaffProfile(request.resource.data) &&
         (roleIn(['admin']) || (roleIn(['qaMaster']) && resource.data.role in ['operator','supervisor','monitoring'] &&
-          request.resource.data.role == resource.data.role));
+          (request.resource.data.role == resource.data.role ||
+            (!resource.data.active && !request.resource.data.active && resource.data.role in ['operator','supervisor'] && request.resource.data.role in ['operator','supervisor'])) &&
+          (request.resource.data.stationCodes == resource.data.stationCodes || (!resource.data.active && !request.resource.data.active))));
       allow update: if resource.data.get('pinIssued',false) == true && resource.data.active == true &&
         resource.data.expiresAt <= request.time && resource.data.role == request.resource.data.role &&
         only(['expiresAt']) && issuedGrant(uid, request.resource.data);

@@ -153,7 +153,11 @@ test('trusted administrator and QA Master can provision scoped staff without dev
   assert.ok((await getDocsFromServer(collection(qaMaster.db,'staff'))).size>0);
   const managed=await client('qm-managed-staff');
   await setDoc(doc(qaMaster.db,'staff',managed.uid),profile);
+  await updateDoc(doc(qaMaster.db,'staff',managed.uid),{displayName:'Updated label'});
+  await denied(updateDoc(doc(qaMaster.db,'staff',managed.uid),{role:'supervisor',stationCodes:[]}));
   await updateDoc(doc(qaMaster.db,'staff',managed.uid),{active:false});
+  await updateDoc(doc(qaMaster.db,'staff',managed.uid),{role:'supervisor',stationCodes:[]});
+  await updateDoc(doc(qaMaster.db,'staff',managed.uid),{role:'operator',stationCodes:profile.stationCodes});
   await updateDoc(doc(qaMaster.db,'staff',managed.uid),{active:true});
   await denied(updateDoc(doc(qaMaster.db,'staff',managed.uid),{role:'qaMaster',stationCodes:[]}));
   await denied(updateDoc(doc(qaMaster.db,'staff',admin.uid),{active:false}));
