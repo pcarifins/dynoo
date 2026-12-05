@@ -200,6 +200,7 @@ try {
 
   await adminPage.getByRole('button', { name: 'Admin Center' }).click();
   await adminPage.getByRole('heading', { name: 'Admin Center' }).waitFor();
+  await adminPage.getByLabel('Filter master records').fill('pm-engine-hd7857-engineassy');
   await adminPage.getByRole('button', {name: /ENGINE ASSY HD785-7/}).first().waitFor();
   await adminPage.getByRole('button', { name: 'Staff and User Management' }).click();
   await adminPage.getByRole('link', { name: 'Open Firebase Authentication users' }).waitFor();
@@ -314,7 +315,20 @@ try {
   await manager.getByRole('heading',{name:'Inspection items & engineering limits'}).waitFor();
   await manager.getByText('Advanced checksheet editing',{exact:true}).click();
   await manager.getByRole('button',{name:'Edit acceptance limits',exact:true}).click();
-  await qmPage.getByLabel('Record fields (JSON)',{exact:true}).waitFor();
+  await qmPage.getByRole('heading',{name:'Engineering standard details',exact:true}).waitFor();
+  await qmPage.getByLabel('Standard profile name',{exact:true}).waitFor();
+  assert.equal(await qmPage.getByLabel('Record fields (JSON)',{exact:true}).count(),0);
+  await qmPage.getByRole('button',{name:'Cancel',exact:true}).click();
+  await manager.getByRole('button',{name:'Edit inspection items',exact:true}).click();
+  await qmPage.getByRole('heading',{name:'Checksheet details',exact:true}).waitFor();
+  assert.ok(await qmPage.getByLabel('Inspection item',{exact:true}).count()>0);
+  await qmPage.getByRole('button',{name:'Cancel',exact:true}).click();
+  await qmNav.getByRole('button',{name:'Product Master',exact:true}).click();
+  await qmPage.getByLabel('Filter master records').fill('pm-engine-hd7857-engineassy');
+  await qmPage.getByRole('button',{name:/ENGINE ASSY HD785-7/}).first().click();
+  await qmPage.getByRole('heading',{name:'Product details',exact:true}).waitFor();
+  assert.equal(await qmPage.getByLabel('Unit model',{exact:true}).inputValue(),'HD785-7');
+  assert.equal(await qmPage.getByLabel('Record fields (JSON)',{exact:true}).count(),0);
   assert.deepEqual(await qmNav.getByRole('button').allTextContents(),['Product Master','Checksheet','Assembler Master']);
   console.log('PASS QA Master three-category navigation, GLT and Dyno & TB linked standards and contextual editing');
   await qmPage.getByRole('button',{name:'Capacity',exact:true}).click();

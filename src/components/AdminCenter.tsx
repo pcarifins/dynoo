@@ -5,6 +5,7 @@ import { importReference, listCatalog, saveDraft, type CatalogCollection } from 
 import { compileFields, publishSheet } from '../services/checksheets';
 import {RoomMasterView} from './RoomMasterView';
 import {NamedStaffManager} from './NamedStaffManager';
+import {VisualMasterEditor,newMasterDraft,validateVisualMaster} from './VisualMasterEditor';
 import {compatibilityDraftKind} from '../services/roomMaster';
 import type { StaffRole, Workstation } from '../types';
 
@@ -22,6 +23,8 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   const [id, setId] = useState('');
   const [content, setContent] = useState('{}');
   const [search, setSearch] = useState('');
+  const [groupFilter,setGroupFilter]=useState('');
+  const [page,setPage]=useState(0);
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,17 +35,18 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   const isQa=role==='qaMaster'&&!administration;
   const sheetTabs=['catalogTemplates','catalogStandards','catalogRelationships'];
   const inSheet=isQa&&sheetTabs.includes(tab);
+  const visual=['catalogProducts',...sheetTabs].includes(tab);
   const [process,setProcess]=useState<'GLT'|'Performance'>('GLT');
   const [linked,setLinked]=useState<{products:DocumentData[];templates:DocumentData[];profiles:DocumentData[];relationships:DocumentData[]}>({products:[],templates:[],profiles:[],relationships:[]});
   const [sheetProduct,setSheetProduct]=useState('');
   const [linkReady,setLinkReady]=useState(false);
   useEffect(()=>{
-    if(!inSheet)return;
+    if(!visual)return;
     let alive=true;setLinkReady(false);
     Promise.all([listCatalog(db,'catalogProducts'),listCatalog(db,'catalogTemplates'),listCatalog(db,'catalogStandards'),listCatalog(db,'catalogRelationships')])
       .then(([products,templates,profiles,relationships])=>{if(alive){setLinked({products,templates,profiles,relationships});setLinkReady(true);}},cause=>{if(alive)setError(String(cause.message??cause));});
     return()=>{alive=false;};
-  },[db,inSheet,reload]);
+  },[db,visual,reload]);
   const relation=linked.relationships.find(r=>r.productId===sheetProduct&&r.process===process);
   const linkedTemplate=linked.templates.find(t=>t.id===relation?.templateId);
   const linkedProfile=linked.profiles.find(p=>p.id===relation?.profileId);
@@ -75,8 +79,11 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   }
 
   const records: DocumentData[] = workstation ? stations : rows;
-  const entries = records.filter((row) => [row.id, row.name, row.displayName, row.unitModel, row.component]
+  const entries = records.filter(row=>!groupFilter||row.compGroup===groupFilter).filter((row) => [row.id, row.name, row.displayName, row.unitModel, row.component]
     .some((value) => typeof value === 'string' && value.toLowerCase().includes(search.toLowerCase())));
+  const pages=Math.max(1,Math.ceil(entries.length/20));
+  const visiblePage=Math.min(page,pages-1);
+  const visualData=visual?JSON.parse(content):{};
   return <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-xl font-bold">{isQa?'Master Data Management':'Admin Center'}</h1>
@@ -86,7 +93,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
     <nav aria-label="Master data" className="flex flex-wrap gap-2">
       {Object.entries(sections).filter(([key]) => role === 'admin' || (administration?['staff','workstations','roomMaster','catalogCustomers','catalogProducts','catalogTemplates','catalogStandards','catalogRelationships'].includes(key):['catalogProducts','catalogTemplates','catalogAssemblers'].includes(key))).map(([key, label]) =>
         <button key={key} type="button" className="rounded border px-2 py-1 text-sm aria-pressed:bg-slate-200" aria-pressed={tab === key || (inSheet && key==='catalogTemplates')}
-          disabled={busy} onClick={() => { setTab(key as keyof typeof sections); setRows([]); setSearch(''); setError(''); edit(); }}>{isQa&&key==='catalogTemplates'?'Checksheet':label}</button>)}
+          disabled={busy} onClick={() => { setTab(key as keyof typeof sections); setRows([]); setSearch(''); setGroupFilter('');setPage(0); setError(''); edit(); }}>{isQa&&key==='catalogTemplates'?'Checksheet':label}</button>)}
     </nav>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {!!messages.length && <p role="status" className="text-sm">{messages.join(' · ')}</p>}
@@ -111,21 +118,25 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
         </details>
       </>)}
     </section>}
-    {!staff && !roomMaster && (!inSheet || !!selected) && <div className="grid gap-4 md:grid-cols-2">
+    {!staff && !roomMaster && (!inSheet || !!selected) && <div className={inSheet?'space-y-3':'grid gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]'}>
       <div className={inSheet?"hidden":"space-y-2"}>
-        <input aria-label="Filter master records" placeholder="Filter master records" value={search} onChange={(event) => setSearch(event.target.value)} className="w-full rounded border p-2 text-sm" />
-        <div className="max-h-80 space-y-1 overflow-auto">
+        <input aria-label="Filter master records" placeholder="Filter master records" value={search} onChange={(event) => {setSearch(event.target.value);setPage(0);}} className="w-full rounded border p-2 text-sm" />
+        {tab==='catalogProducts'&&<label className="block text-xs">Component group<select className="block w-full rounded border p-2 text-sm" value={groupFilter} onChange={e=>{setGroupFilter(e.target.value);setPage(0);}}><option value="">All groups</option>{['Engine','PT-PPM','Cylinder'].map(g=><option key={g}>{g}</option>)}</select></label>}
+        <p className="text-xs text-slate-500">{entries.length} records · page {visiblePage+1} / {pages}</p>
+        <div className="max-h-[30rem] space-y-1 overflow-auto">
           {!entries.length && <p className="p-2 text-sm">No matching records.</p>}
-          {entries.map((row) => <button className="block w-full rounded border p-2 text-left text-sm" key={row.id}
+          {entries.slice(visiblePage*20,(visiblePage+1)*20).map((row) => <button className={'block w-full rounded border p-2 text-left text-sm '+(selected?.id===row.id?'bg-slate-100 border-slate-500':'bg-white')} key={row.id}
             onClick={() => edit(row)} disabled={busy}>
             {row.name ?? row.displayName ?? row.component ?? row.id} {row.unitModel ?? ''}{row.role ? ` · ${row.role}` : ''}
             {row.revision ? ` · draft r${row.revision}` : ''}
           </button>)}
         </div>
+        <div className="flex gap-2"><button type="button" className="rounded border px-2 py-1 text-sm disabled:opacity-40" disabled={visiblePage===0} onClick={()=>setPage(visiblePage-1)}>Previous</button><button type="button" className="rounded border px-2 py-1 text-sm disabled:opacity-40" disabled={visiblePage+1>=pages} onClick={()=>setPage(visiblePage+1)}>Next</button></div>
       </div>
-      <div className="space-y-2">
+      <div className="space-y-2 min-w-0">
         {!staff && !inSheet && <button className="rounded border px-2 py-1 text-sm" disabled={busy} onClick={() => {
           edit();
+          if(visual){setId((tab==='catalogProducts'?'pm-':tab==='catalogTemplates'?'tmpl-':tab==='catalogStandards'?'prof-':'rel-')+crypto.randomUUID());setContent(JSON.stringify(newMasterDraft(tab),null,2));}
           if (workstation) setContent(JSON.stringify({ code: '', name: '', category: '', roleTag: '', description: '', compatibleGroups: [] }, null, 2));
         }}>{workstation ? 'New workstation' : 'New draft'}</button>}
         {simpleMaster && <div className="space-y-3 rounded-xl bg-slate-50 p-4"><h2 className="font-semibold">{tab==='catalogAssemblers'?'Assembler':'Customer'} details</h2>
@@ -135,7 +146,9 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
             const name=masterName.trim(); const key=selected?.id??('master-'+crypto.randomUUID());
             await saveDraft(db,tab as CatalogCollection,key,{name,active:masterActive},selected?.revision??0);
           },'Master record saved.')}>Save master record</button></div>}
-        {!simpleMaster && <><label className="block text-sm">Record ID
+        {visual&&id&&<><p className="text-xs text-slate-500">{selected?'Draft revision '+selected.revision:'New draft'} · ID: {id}</p><VisualMasterEditor key={tab+id} kind={tab} data={visualData} onChange={v=>{setContent(JSON.stringify(v,null,2));setReviewed(false);}} links={linked} disabled={busy}/><button type="button" className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-40" disabled={busy||!linkReady} onClick={()=>void action(async()=>{const data=JSON.parse(content);validateVisualMaster(tab,data,linked,id);let key=id;if(tab==='catalogRelationships'){key=data.productId+'--'+data.process;if(selected&&key!==id)throw Error('Create a new relationship to change its product or process.');}await saveDraft(db,tab as CatalogCollection,key,data,selected?.revision??0);},'Draft saved.')}>Save draft</button> <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={()=>edit()}>Cancel</button></>}
+        {visual&&!id&&<p className="rounded border p-4 text-sm text-slate-500">Select a master record to edit, or create a new draft.</p>}
+        {!simpleMaster && !visual && <><label className="block text-sm">Record ID
           <input className="block w-full rounded border p-2" value={id} onChange={(event) => setId(event.target.value)}
             readOnly={!!selected || staff} disabled={busy} />
         </label>
