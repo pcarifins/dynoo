@@ -54,7 +54,7 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
   const online=connection==='Connected · synced';
   const [monthly,setMonthly]=useState<MonthlyOutput>();
   useEffect(()=>{setMonthly(undefined);if(!scope||!month||!online)return;return subscribeMonthlyOutput(getFirebase().db,month,scope,setMonthly);},[scope,month,online]);
-  const confirmed=online&&monthly?.month===month&&monthly.ready;
+  const confirmed=online&&!!monthly&&monthly.month===month&&monthly.ready;
   const unassigned=jobOrders.filter(j=>j.status==='In Performance'&&!j.activeTest&&!j.assignedStationCode);
   return <section ref={panel} className={"capacity-board"+(light?" capacity-light":"")}>
     <header><div><h1>DynoDyn | LIVE TESTING CAPACITY</h1></div><div>
@@ -63,7 +63,7 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
       <button onClick={async()=>{try{if(full)await document.exitFullscreen();else await panel.current?.requestFullscreen();}catch{setError('Fullscreen unavailable in this browser.');}}}>{full?'Exit fullscreen':'Fullscreen'}</button>
       <button type="button" aria-label={light?'Switch to dark mode':'Switch to light mode'} onClick={toggleTheme}>{light?'Dark mode':'Light mode'}</button>
       {onBack && <button onClick={onBack}>Dashboard</button>}{error && <p>{error}</p>}</div></header>
-    <section className="capacity-output" aria-label="Monthly testing output"><h2>Monthly testing output <span>{month??'—'} · Final GOOD JO</span></h2><div className="capacity-daily">{(['ENG','PT','CYL'] as const).map(family=><div key={family}><small>{family}</small><strong>{confirmed?monthly.counts[family]:'—'} <span>JO</span></strong></div>)}</div>{!confirmed&&<small role="status">{monthly?.error||'Awaiting confirmed monthly output'}</small>}</section>
+    <section className="capacity-output" aria-label="Monthly testing output"><h2>Monthly testing output <span>{month??'—'} · Final GOOD JO</span></h2><div className="capacity-daily">{(['ENG','PT','CYL'] as const).map(family=><div key={family}><small>{family}</small><strong>{confirmed&&monthly?monthly.counts[family]:'—'} <span>JO</span></strong></div>)}</div>{!confirmed&&<small role="status">{monthly?.error||'Awaiting confirmed monthly output'}</small>}</section>
     <div className="capacity-queue-summary"><span><b>{online?active:'—'}</b> Active testing</span><span><b>{online?waiting:'—'}</b> Waiting JO</span>{unassigned.length>0&&<span><b>{online?unassigned.length:'—'}</b> Pending allocation</span>}</div>
     <aside>{Object.keys(colors).map(s=>{const n=cards.filter(c=>c.status===s).length;return n>0 && <span key={s} style={{color:colors[s]}}>{n} {s}</span>})}</aside>
     {!full && onBack && <label>Station group <select className="rounded bg-slate-800 p-1" value={group} onChange={e=>setGroup(e.target.value)}>
