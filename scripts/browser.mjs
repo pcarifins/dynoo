@@ -296,7 +296,7 @@ try {
   await digital.getByRole('button',{name:'Close',exact:true}).click();
   await operatorPage.reload();
   await operatorPage.getByText('Connected · synced',{exact:true}).waitFor();
-  await operatorPage.getByRole('region',{name:'Active GLT'}).getByRole('button',{name:'Continue testing'}).click();
+  await operatorPage.getByRole('region',{name:'Active GLT'}).getByText(orderId,{exact:true}).locator('../..').getByRole('button',{name:'Continue testing',exact:true}).click();
   await digital.getByText('Draft restored',{exact:true}).waitFor();
   assert.equal(await digital.getByLabel('Observation').inputValue(),'Autosave recovery check');
   await digital.getByText('Judgment · GOOD').waitFor();
@@ -305,10 +305,19 @@ try {
   console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
   await adminPage.getByRole('row').filter({ hasText: orderId }).getByText('In Performance', { exact: true }).waitFor();
   await adminPage.getByRole('button', { name: 'Allocation' }).click();
-  const approvalResponse=await fetch(dataOrigin+'/v1/projects/'+projectId+'/databases/(default)/documents/roomApprovals/pm-engine-hd7857-engineassy',{
-    method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
-    body:JSON.stringify({fields:{productId:{stringValue:'pm-engine-hd7857-engineassy'},stationCodes:{arrayValue:{values:[{stringValue:'D1'}]}}}})});
-  assert.ok(approvalResponse.ok,await approvalResponse.text());
+  const approvalPath=dataOrigin+'/v1/projects/'+projectId+'/databases/(default)/documents/roomApprovals';
+  const approvalId='pm-engine-hd7857-engineassy';
+  const approvalHeaders={Authorization:'Bearer owner','Content-Type':'application/json'};
+  const existingApproval=await fetch(approvalPath+'/'+approvalId,{headers:approvalHeaders});
+  if(existingApproval.status===404){
+    const created=await fetch(approvalPath+'?documentId='+approvalId,{method:'POST',headers:approvalHeaders,body:JSON.stringify({fields:{productId:{stringValue:approvalId},stationCodes:{arrayValue:{values:[{stringValue:'D1'}]}}}})});
+    assert.ok(created.ok,await created.text());
+  }else{
+    assert.ok(existingApproval.ok,await existingApproval.clone().text());
+    const existing=await existingApproval.json();
+    const codes=existing.fields?.stationCodes?.arrayValue?.values?.map(v=>v.stringValue)??[];
+    assert.ok(codes.includes('D1'),'Seeded engine room approval must include D1');
+  }
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
   await stationSelect.locator('option[value="D1"]').waitFor({state:'attached'});
   await stationSelect.selectOption('D1');

@@ -230,6 +230,22 @@ test('concurrent JO registrations normalize the key and preserve the winning rec
   await denied(deleteDoc(doc(admin.db, 'jobOrders', id)));
 }, 15000);
 
+test('twenty separately authenticated clients race one JO and one test attempt', async () => {
+  const racers=await Promise.all(Array.from({length:20},(_,i)=>client('stress-'+i,'operator',['GLT-E'])));
+  const id=idFor('STRESS20');
+  const registrations=await Promise.allSettled(racers.map(r=>r.workflow.createJobOrder(registration(id))));
+  assert.equal(registrations.filter(r=>r.status==='fulfilled').length,1);
+  const starts=await Promise.allSettled(racers.map(r=>startGlt(id,0,r)));
+  assert.equal(starts.filter(r=>r.status==='fulfilled').length,1);
+  const active=(await job(id)).activeTest;
+  const winner=racers.find(r=>r.uid===active.operatorUid);
+  assert.ok(winner);
+  const finishes=await Promise.allSettled(Array.from({length:20},()=>winner.workflow.submitGltInspection(glt(id,1))));
+  assert.equal(finishes.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal((await attempts(id)).length,1);
+  assert.equal((await job(id)).status,'In Performance');
+},90000);
+
 test('only a valid GLT transition and one immutable attempt survive a two-client race', async () => {
   const id = await operator.workflow.createJobOrder(registration(idFor('GLT-RACE')));
   await denied(updateDoc(doc(operator.db, 'jobOrders', id), {

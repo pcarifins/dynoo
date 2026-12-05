@@ -65,7 +65,7 @@ export type FeedEvent = { [K in Feed]:
 
 export const recentHistoryLimit = 100;
 
-export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db, scope: OrderScope = 'operations') {
+export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Firestore = getFirebase().db, scope: OrderScope = 'operations', mode:'all'|'active'|'history'='all') {
   const jobs = collection(db, 'jobOrders');
 
   function listen<K extends Feed>(feed: K, source: Query, map: (doc: QueryDocumentSnapshot) => FeedData[K][number]) {
@@ -98,11 +98,11 @@ export function subscribeWorkspace(onEvent: (event: FeedEvent) => void, db: Fire
     }, error => { failed=true; onEvent({feed,error:error.message}); }));
   }
   const subscriptions = [
-    ...subscribeJobs('completedOrders', [where('status','==','Done'), orderBy('completedAt','desc'),
-      ...(scope === 'manual' ? [orderBy('joNumber','desc')] : []),orderBy(documentId(),'desc'),limit(recentHistoryLimit)]),
-    ...subscribeJobs('activeOrders', [where('status','in',['In GLT','In Performance','MRI Review','Retest Review'])]),
+    ...(mode==='active'?[]:subscribeJobs('completedOrders', [where('status','==','Done'), orderBy('completedAt','desc'),
+      ...(scope === 'manual' ? [orderBy('joNumber','desc')] : []),orderBy(documentId(),'desc'),limit(recentHistoryLimit)])),
+    ...(mode==='history'?[]:[...subscribeJobs('activeOrders', [where('status','in',['In GLT','In Performance','MRI Review','Retest Review'])]),
     listen('workstations', collection(db, 'workstations'), entity<Workstation>),
-    listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>),
+    listen('templates', collection(db, 'checksheetTemplates'), entity<ChecksheetTemplate>)]),
   ];
   return () => subscriptions.forEach((stop) => stop());
 }

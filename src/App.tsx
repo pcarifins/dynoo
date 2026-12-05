@@ -334,6 +334,8 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const [actionError, setActionError] = useState('');
   const pendingWrites = useSyncExternalStore(subscribePendingWrites, getPendingWrites);
 
+  const operatorHistory=profile.role==='operator';
+  const historyNeeded=operatorHistory&&view==='pipeline';
   useEffect(() => subscribeWorkspace((event) => {
     if ('error' in event) delete confirmed.current[event.feed];
     else if (!event.fromCache && !event.pending) {
@@ -344,7 +346,16 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
       if (saved && 'rows' in saved) event={...saved,fromCache:true,pending:event.pending};
     }
     setFeeds((previous) => ({ ...previous, [event.feed]: event }));
-  }, undefined, scope), [retry, scope]);
+  }, undefined, scope,operatorHistory?'active':'all'), [retry, scope,operatorHistory]);
+  useEffect(()=>{
+    if(!operatorHistory)return;
+    if(!historyNeeded){delete confirmed.current.completedOrders;setFeeds(prev=>({...prev,completedOrders:{feed:'completedOrders',rows:[],fromCache:false,pending:false}}));return;}
+    setFeeds(prev=>{const next={...prev};delete next.completedOrders;return next;});
+    return subscribeWorkspace(event=>{
+      if('error' in event)delete confirmed.current[event.feed];else if(!event.fromCache&&!event.pending){confirmed.current[event.feed]=event;setLastSync(Date.now());}
+      setFeeds(prev=>({...prev,[event.feed]:event}));
+    },undefined,scope,'history');
+  },[operatorHistory,historyNeeded,retry,scope]);
 
   useEffect(() => {
     function updateOnline() { setOnline(navigator.onLine); }
@@ -530,7 +541,8 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           station={currentStation} stations={availableStations} jobs={operatorJobs} uid={uid}
           ready={synced&&online&&!pending} busy={starting} locked={!!ownActiveStation}
           onStation={selectStation} onReceive={receiveGroup?openReceiving:undefined} onReceiveRetest={()=>{setActionError('');setReceiveRetest(true);}} onRun={runPerformance} onDetail={setHistoryOrder}/>}
-        {view === 'pipeline' && <JoPipelineView allowLookup={!performanceOperator} scope={scope} jobOrders={operatorJobs} onOpenNewJo={receiveGroup ? openReceiving : undefined}
+        {view==='pipeline'&&operatorHistory&&(!feeds.completedOrders||('rows' in feeds.completedOrders&&feeds.completedOrders.fromCache))&&<p role="status">Loading JO history…</p>}
+        {view === 'pipeline' && (!operatorHistory||!!feeds.completedOrders&&'rows' in feeds.completedOrders&&!feeds.completedOrders.fromCache) && <JoPipelineView allowLookup={!performanceOperator} scope={scope} jobOrders={operatorJobs} onOpenNewJo={receiveGroup ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
         <fieldset disabled={!synced || !online} className="min-w-0">
