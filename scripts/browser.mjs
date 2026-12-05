@@ -323,7 +323,7 @@ try {
   await stationSelect.selectOption('D1');
   await adminPage.getByLabel('Queue for '+orderId,{exact:true}).waitFor();
   const assign=stationSelect.locator('..').getByRole('button',{name:'Assign',exact:true});if(await assign.isEnabled())await assign.click();
-  await adminPage.getByText('HD785-7 · Dyno 1', { exact: true }).waitFor();
+  await stationSelect.locator('../../..').getByText('HD785-7 · Dyno 1', { exact: true }).waitFor();
   const qm=await provision('qaMaster');
   const {page:qmPage}=await pageAt(browserOrigin);
   await login(qmPage,qm.email);
