@@ -244,6 +244,14 @@ test('twenty separately authenticated clients race one JO and one test attempt',
   assert.equal(finishes.filter(r=>r.status==='fulfilled').length,1);
   assert.equal((await attempts(id)).length,1);
   assert.equal((await job(id)).status,'In Performance');
+  const distinct=await Promise.all(racers.map((r,i)=>r.workflow.createJobOrder(registration(idFor('STATION-'+i)))));
+  const stationRaces=await Promise.allSettled(racers.map((r,i)=>startGlt(distinct[i],0,r)));
+  assert.equal(stationRaces.filter(r=>r.status==='fulfilled').length,1);
+  const winnerIndex=stationRaces.findIndex(r=>r.status==='fulfilled');
+  const locked=await read(operator.db,'stationLocks','OPS-GLT-E');assert.equal(locked.joId,distinct[winnerIndex]);
+  await denied(deleteDoc(doc(racers[winnerIndex].db,'stationLocks','OPS-GLT-E')));
+  await racers[winnerIndex].workflow.submitGltInspection(glt(distinct[winnerIndex],1));
+  assert.equal((await getDocFromServer(doc(operator.db,'stationLocks','OPS-GLT-E'))).exists(),false);
 },90000);
 
 test('only a valid GLT transition and one immutable attempt survive a two-client race', async () => {
@@ -310,6 +318,7 @@ test('rules reject a forged identity, a contradicted GLT result and a standalone
   await denied(batchAttempt('UNLINKED', operator.uid, true, false));
   assert.equal((await job(id)).status, 'In GLT');
   assert.equal((await attempts(id)).length, 0);
+  await operator.workflow.submitGltInspection(glt(id,1)); // close the real test after negative assertions
 });
 
 test('GLT NG, corrective action, and retry are timed without creating MRI documents', async () => {
@@ -703,6 +712,9 @@ test('published digital revisions pin active runs and both UAT tracks use approv
   await otherDyno.workflow.startTest({joId:autoOrder,workflowVersion:switched.workflowVersion,stationCode:'D2',testType:'Performance'});
   const activeException=await job(autoOrder);assert.equal(activeException.activeTest.stationCode,'D2');
   await assert.rejects(supervisor.workflow.allocateWorkstation({joId:autoOrder,workflowVersion:activeException.workflowVersion,stationCode:'D1',queueOrder:1}),/already started/);
+  const perfRevision=activeException.activeTest.sheetRevisionId;const perfSheet=await read(admin.db,'sheetRevisions',perfRevision);
+  const perfAnswers=Object.fromEntries(perfSheet.fields.map(f=>[f.id,f.kind==='number'?f.min??f.max??0:f.kind==='dropdown'?f.passing[0]??f.options[0]:'GOOD']));
+  await otherDyno.workflow.submitDigital({joId:autoOrder,stationCode:'D2',workflowVersion:activeException.workflowVersion,testType:'Performance',revisionId:perfRevision,answers:perfAnswers,notes:'Close exception regression'});
   const approvedAttempt=(await attempts(autoOrder))[0];
   const review={attemptId:approvedAttempt.id,joId:autoOrder,approvedByUid:supervisor.uid,approvedBy:'supervisor',approvedAt:serverTimestamp()};
   await denied(setDoc(doc(operator.db,'inspectionApprovals',approvedAttempt.id),{...review,approvedByUid:operator.uid,approvedBy:'operator'}));

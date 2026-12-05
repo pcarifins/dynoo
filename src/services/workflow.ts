@@ -52,6 +52,7 @@ export function createWorkflow(db: Firestore, uid: string) {
   const actorRef = doc(db, 'staff', uid);
   const orderRef = (id: string) => doc(db, 'jobOrders', id);
   const stationRef = (code: string) => doc(db, 'workstations', `ws-${code.toLowerCase()}`);
+  const occupancyRef=(code:string,joId:string)=>doc(db,'stationLocks',(joId.startsWith('UAT-')?'UAT-':'OPS-')+code);
 
   async function authorized(tx: Transaction, roles: StaffRole[]) {
     const staff = readStaffProfile((await tx.get(actorRef)).data());
@@ -256,8 +257,11 @@ export function createWorkflow(db: Firestore, uid: string) {
         ? (await tx.get(doc(db, 'sheetBindings', bindingId(order.productId, input.testType)))).data()
         : undefined;
       if (order.productId && order.inspectionMode!=='manual' && !sheet?.sheetId) throw new Error('Quality Engineering must publish a checksheet for this product and process.');
+      const lock=occupancyRef(input.stationCode,input.joId);
+      if((await tx.get(lock)).exists())throw Error('Workstation already has an active test. Finish that JO first.');
       const count = glt ? 'gltAttempts' : 'performanceAttempts';
       const first = glt ? 'firstGltStartedAt' : 'firstPerformanceStartedAt';
+      tx.set(lock,{joId:input.joId,stationCode:input.stationCode,operatorUid:uid,startedAt:serverTimestamp()});
       tx.update(orderRef(input.joId), {
         activeTest: { testType: input.testType, startedAt: serverTimestamp(), operatorUid: uid, stationCode: station.code,
           ...(sheet ? { sheetRevisionId: sheet.sheetId } : {}) },
@@ -313,6 +317,9 @@ export function createWorkflow(db: Firestore, uid: string) {
         }
       }
 
+      const lock=occupancyRef(input.stationCode,input.joId);
+      const occupancy=(await tx.get(lock)).data();
+      if(occupancy&&(occupancy.joId!==input.joId||occupancy.operatorUid!==uid))throw Error('Workstation occupancy does not match this active test. Contact your supervisor.');
       const attemptCount = glt ? 'gltAttempts' : 'performanceAttempts';
       const attemptNumber = (order[attemptCount] ?? 0) + 1;
       const failed = overallResult === 'NG';
@@ -321,6 +328,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       const photo=input.photoEvidence;
       if(photo&&(!failed||photo.length>120000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)))throw new Error('Invalid NG photo evidence.');
       const failures = failed && failedParameters.length === 0 ? ['Operator review'] : failedParameters;
+      if(occupancy)tx.delete(lock);
       tx.set(attempt, {
         id: attempt.id, joId: input.joId, joNumber: order.joNumber, testType, attemptNumber,
         stationCode: station.code, stationName: station.name, operatorUid: uid, operator: staff.displayName,
