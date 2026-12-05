@@ -124,7 +124,9 @@ export function validateVisualMaster(kind:string,data:Row,links:Links,selectedId
   required(data.unitModel,'Unit model');required(data.component,'Component');required(data.code,'Product code');required(data.modelName,'Display name');
   if(!compGroups.includes(data.compGroup)||data.group!==(data.compGroup==='Engine'?'Engine':'Power Train'))throw Error('Choose a valid component group.');
   const norm=(v:unknown)=>text(v).trim().toUpperCase().replace(/\s+/g,' ');
-  if(data.active!==false&&links.products.some(p=>p.id!==selectedId&&p.active&&p.group===data.group&&norm(p.unitModel)===norm(data.unitModel)&&norm(p.component)===norm(data.component)))throw Error('An active product already has this receiving group, model and component.');
+  const previous=links.products.find(p=>p.id===selectedId);
+  const sameIdentity=previous?.active===true&&previous.group===data.group&&norm(previous.unitModel)===norm(data.unitModel)&&norm(previous.component)===norm(data.component);
+  if(!sameIdentity&&data.active!==false&&links.products.some(p=>p.id!==selectedId&&p.active&&p.group===data.group&&norm(p.unitModel)===norm(data.unitModel)&&norm(p.component)===norm(data.component)))throw Error('An active product already has this receiving group, model and component.');
  }
  if(kind==='catalogTemplates'){
   required(data.name,'Checksheet name');if(!compGroups.includes(data.compGroup)||!['GLT','Performance'].includes(data.process))throw Error('Choose a group and process.');

@@ -313,12 +313,14 @@ try {
   await manager.getByRole('button',{name:'Dyno & TB',exact:true}).click();
   await manager.getByLabel('Product / Unit Model').selectOption('pm-engine-hd7857-engineassy');
   await manager.getByRole('heading',{name:'Inspection items & engineering limits'}).waitFor();
-  await manager.getByText('Advanced checksheet editing',{exact:true}).click();
+  await manager.getByRole('heading',{name:'Edit checksheet',exact:true}).waitFor();
   await manager.getByRole('button',{name:'Edit acceptance limits',exact:true}).click();
   await qmPage.getByRole('heading',{name:'Engineering standard details',exact:true}).waitFor();
   await qmPage.getByLabel('Standard profile name',{exact:true}).waitFor();
   assert.equal(await qmPage.getByLabel('Record fields (JSON)',{exact:true}).count(),0);
-  await qmPage.getByRole('button',{name:'Cancel',exact:true}).click();
+  await qmPage.getByLabel('Notes',{exact:true}).fill('Browser regression draft review');
+  await qmPage.getByRole('button',{name:'Save draft',exact:true}).click();
+  await qmPage.getByRole('status').filter({hasText:'Draft saved.'}).waitFor();
   await manager.getByRole('button',{name:'Edit inspection items',exact:true}).click();
   await qmPage.getByRole('heading',{name:'Checksheet details',exact:true}).waitFor();
   assert.ok(await qmPage.getByLabel('Inspection item',{exact:true}).count()>0);
@@ -329,6 +331,8 @@ try {
   await qmPage.getByRole('heading',{name:'Product details',exact:true}).waitFor();
   assert.equal(await qmPage.getByLabel('Unit model',{exact:true}).inputValue(),'HD785-7');
   assert.equal(await qmPage.getByLabel('Record fields (JSON)',{exact:true}).count(),0);
+  await qmPage.getByRole('button',{name:'Save draft',exact:true}).click();
+  await qmPage.getByRole('status').filter({hasText:'Draft saved.'}).waitFor();
   assert.deepEqual(await qmNav.getByRole('button').allTextContents(),['Product Master','Checksheet','Assembler Master']);
   console.log('PASS QA Master three-category navigation, GLT and Dyno & TB linked standards and contextual editing');
   await qmPage.getByRole('button',{name:'Capacity',exact:true}).click();

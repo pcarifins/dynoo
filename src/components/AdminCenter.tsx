@@ -39,6 +39,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
   const [process,setProcess]=useState<'GLT'|'Performance'>('GLT');
   const [linked,setLinked]=useState<{products:DocumentData[];templates:DocumentData[];profiles:DocumentData[];relationships:DocumentData[]}>({products:[],templates:[],profiles:[],relationships:[]});
   const [sheetProduct,setSheetProduct]=useState('');
+  const [sheetSearch,setSheetSearch]=useState('');
   const [linkReady,setLinkReady]=useState(false);
   useEffect(()=>{
     if(!visual)return;
@@ -107,15 +108,15 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
     {inSheet&&<section aria-label="Checksheet management" className="space-y-3">
       <h2 className="text-xl font-bold">Checksheet Management</h2>
       <div className="flex gap-2">{(['GLT','Performance'] as const).map(p=><button type="button" key={p} disabled={busy} aria-pressed={process===p} className="rounded border px-3 py-2 text-sm aria-pressed:bg-slate-200" onClick={()=>{setProcess(p);setSheetProduct('');edit();}}>{p==='GLT'?'GLT':'Dyno & TB'}</button>)}</div>
-      {!linkReady?<p>Loading linked master records…</p>:<label className="block text-sm">Product / Unit Model<select className="block w-full rounded border p-2" value={sheetProduct} disabled={busy} onChange={e=>{setSheetProduct(e.target.value);edit();}}>
-        <option value="">Select product</option>{linked.products.filter(p=>p.active&&(process!=='GLT'||p.compGroup!=='Cylinder')).map(p=><option key={p.id} value={p.id}>{p.unitModel} · {p.component}</option>)}</select></label>}
+      {!linkReady?<p>Loading linked master records…</p>:<><input aria-label="Search checksheet product" placeholder="Search unit model or component" className="block w-full rounded border p-2 text-sm" value={sheetSearch} onChange={e=>setSheetSearch(e.target.value)}/><label className="block text-sm">Product / Unit Model<select className="block w-full rounded border p-2" value={sheetProduct} disabled={busy} onChange={e=>{setSheetProduct(e.target.value);edit();}}>
+        <option value="">Select product</option>{linked.products.filter(p=>p.active&&(process!=='GLT'||p.compGroup!=='Cylinder')&&(p.id===sheetProduct||(p.unitModel+' '+p.component).toLowerCase().includes(sheetSearch.toLowerCase()))).map(p=><option key={p.id} value={p.id}>{p.unitModel} · {p.component}</option>)}</select></label></>}
       {sheetProduct&&linkReady&&(!relation||!linkedTemplate||!linkedProfile?<p className="text-sm text-amber-800">No saved template / standard configuration. Review in Administrator settings.</p>:<>
         <div className="rounded-lg border p-3"><strong>{linkedTemplate.name}</strong><p className="text-xs text-slate-600">Template r{linkedTemplate.revision} · Standard r{linkedProfile.revision}</p></div>
         <h3 className="font-semibold">Inspection items & engineering limits</h3>
         {compileError?<p role="alert" className="text-sm text-red-700">{compileError}</p>:<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th>Inspection item</th><th>Unit</th><th>Acceptance</th><th>Mandatory</th></tr></thead><tbody>{compiled.map(f=><tr key={f.id} className="border-b"><td className="p-2">{f.label}</td><td>{f.unit||'—'}</td><td>{f.kind==='number'?'Min '+(f.min??'—')+' / Max '+(f.max??'—'):f.kind==='judgment'?'GOOD / NG':f.options.join(', ')||'Text'}</td><td>{f.required?'Yes':'No'}</td></tr>)}</tbody></table></div>}
-        <details className="rounded border p-3"><summary className="font-semibold cursor-pointer">Advanced checksheet editing</summary><p className="text-xs text-slate-600 mt-2">Edit linked drafts using the existing revision controls. Shared templates or standards may affect other products when republished.</p>
+        <section className="rounded border p-3"><h3 className="font-semibold">Edit checksheet</h3><p className="text-xs text-slate-600 mt-2">Edit linked drafts using the existing revision controls. Shared templates or standards may affect other products when republished.</p>
           <div className="flex flex-wrap gap-2 mt-2">{[{key:'catalogTemplates',row:linkedTemplate,label:'Edit inspection items'},{key:'catalogStandards',row:linkedProfile,label:'Edit acceptance limits'},{key:'catalogRelationships',row:relation,label:'Review / publish checksheet'}].map(a=><button key={a.key} type="button" disabled={busy} className="rounded border px-3 py-2 text-sm" onClick={()=>{setTab(a.key as keyof typeof sections);setRows([]);setSearch('');setError('');edit(a.row);}}>{a.label}</button>)}</div>
-        </details>
+        </section>
       </>)}
     </section>}
     {!staff && !roomMaster && (!inSheet || !!selected) && <div className={inSheet?'space-y-3':'grid gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]'}>
