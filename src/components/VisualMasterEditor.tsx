@@ -20,7 +20,7 @@ function NumberField({label,value,onChange}:{label:string;value:unknown;onChange
 function SelectField({label,value,options,onChange}:{label:string;value:unknown;options:{value:string;label:string}[];onChange:(v:string)=>void}){const v=text(value);return <Field label={label}><select className={input} value={v} onChange={e=>onChange(e.target.value)}><option value="">Select</option>{v&&!options.some(o=>o.value===v)&&<option value={v}>{v} (existing)</option>}{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>;}
 const opts=(v:string[])=>v.map(value=>({value,label:value}));
 function Check({label,checked,onChange}:{label:string;checked:boolean;onChange:(v:boolean)=>void}){return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={checked} onChange={e=>onChange(e.target.checked)}/>{label}</label>;}
-function Notes({value,onChange}:{value:unknown;onChange:(v:string)=>void}){return <Field label="Notes"><textarea className={input} rows={2} value={text(value)} onChange={e=>onChange(e.target.value)}/></Field>;}
+function Notes({value,onChange}:{value:unknown;onChange:(v:string)=>void}){return <Field label="Notes"><textarea aria-label="Notes" className={input} rows={2} value={text(value)} onChange={e=>onChange(e.target.value)}/></Field>;}
 function Limits({data,onChange,profile=false}:{data:Row;onChange:(v:Row)=>void;profile?:boolean}){
  const key=profile?'validationType':'validation';const rule=text(data[key])||'NONE';const set=(k:string,v:unknown)=>onChange({...data,[k]:v});
  return <div className="grid gap-2 sm:grid-cols-3"><SelectField label="Validation" value={rule} options={opts(validations)} onChange={v=>set(key,v)}/>

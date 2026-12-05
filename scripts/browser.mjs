@@ -321,6 +321,9 @@ try {
   await qmPage.getByLabel('Notes',{exact:true}).fill('Browser regression draft review');
   await qmPage.getByRole('button',{name:'Save draft',exact:true}).click();
   await qmPage.getByRole('status').filter({hasText:'Draft saved.'}).waitFor();
+  await manager.getByRole('button',{name:'Edit acceptance limits',exact:true}).click();
+  assert.equal(await qmPage.getByRole('textbox',{name:'Notes',exact:true}).inputValue(),'Browser regression draft review');
+  await qmPage.getByRole('button',{name:'Cancel',exact:true}).click();
   await manager.getByRole('button',{name:'Edit inspection items',exact:true}).click();
   await qmPage.getByRole('heading',{name:'Checksheet details',exact:true}).waitFor();
   assert.ok(await qmPage.getByLabel('Inspection item',{exact:true}).count()>0);
