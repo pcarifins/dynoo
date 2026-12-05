@@ -161,14 +161,15 @@ try {
   if(await adminPage.getByText('Detailed analytics',{exact:true}).count()) await adminPage.getByText('Detailed analytics',{exact:true}).click();
   for (const width of [390, 768]) {
     await adminPage.setViewportSize({width, height: 870});
-    await adminPage.getByRole('heading', { name: 'Trends' }).waitFor();
+    await adminPage.getByRole('heading', { name: 'Active JO aging' }).waitFor();
 
     const dimensions = await adminPage.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     assert.equal(dimensions.scroll, dimensions.width, `Page overflow at ${width}px`);
   }
   await adminPage.setViewportSize({width: 1480, height: 920});
   await adminPage.getByLabel('Reporting month').fill(new Date(Date.now()+8*3600000).toISOString().slice(0,7));
-  await adminPage.getByLabel('Trend breakdown').selectOption('station');
+  assert.equal(await adminPage.getByLabel('Trend breakdown').count(),0);
+  assert.equal(await adminPage.getByRole('heading',{name:'Weekly performance first-pass yield (%)',exact:true}).count(),0);
   await adminPage.getByRole('heading',{name:'Weekly evaluation'}).waitFor();
   await adminPage.getByRole('heading',{name:'Weekly testing achievement'}).waitFor();
   console.log('PASS dashboard reporting controls and mobile/tablet layouts');

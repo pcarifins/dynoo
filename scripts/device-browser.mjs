@@ -72,7 +72,7 @@ try {
     role:{stringValue:'supervisor'},stationCodes:{arrayValue:{}},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}});
   await page.getByText('Connected · synced',{exact:true}).waitFor();
   if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:820,height:1180});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'supervisor.png')});}
-  await page.getByText('Staging · parallel workshop trial',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Staging · parallel workshop trial',{exact:true}).count(),0);
   await page.getByRole('button',{name:'JO Pipeline'}).click();
   await page.getByRole('button',{name:'TEST-PHASE7',exact:true}).waitFor();
   await write('catalogProducts/pm-engine-hd7857-engineassy',{id:{stringValue:'pm-engine-hd7857-engineassy'},

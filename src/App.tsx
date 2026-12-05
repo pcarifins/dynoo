@@ -504,8 +504,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
           <div className="absolute right-0 z-50 w-56 break-words rounded border bg-white text-slate-900 p-3 shadow">
             <span>{profile.displayName} · {profile.role}</span><code className="block text-xs">{uid}</code><p>{readyOffline()?'Offline view ready':'Offline view unavailable'}</p>{profile.role==='qaMaster'&&<button type="button" className="block py-2 underline" onClick={()=>selectView('administration')}>Administration</button>}{!manual&&<ChangePassword disabled={!online||!synced} privileged={profile.role!=='operator'}/>}<button className="block py-2 underline" onClick={onSignOut}>Sign out</button></div></details>} />
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 space-y-3">
-        <div className="flex justify-between text-xs"><span>Staging · parallel workshop trial</span>
-        {canManageTemplates && <button disabled={!synced || !online || pending} onClick={initialize}>Initialize master data</button>}</div>
+        {canManageTemplates&&!workstations.length&&<div className="flex justify-end text-xs"><button disabled={!synced || !online || pending} onClick={initialize}>Initialize master data</button></div>}
         {(!online || cached) && <p role="status">Stale data · elapsed times are estimates. Record offline work manually and reconnect before submitting.</p>}
         {pending && <p role="status">Writes pending</p>}
         {failed.map((event) => 'error' in event && <p key={event.feed} role="alert" className="text-sm text-red-700">{feedNames[event.feed]}. {event.error}</p>)}

@@ -2,7 +2,7 @@ import { doc, getDocFromServer } from 'firebase/firestore';
 import { getFirebase } from '../services/firebase';
 import { listCatalog } from '../services/catalog';
 import {bindingId,type Product} from '../services/checksheets';
-import {receivingProducts,compatibilityReference,type ReceivingProduct} from '../services/roomMaster';
+import {receivingProducts,type ReceivingProduct} from '../services/roomMaster';
 import React, { useEffect, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { createJobOrder } from '../services/db';
@@ -41,7 +41,6 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const product = catalog.find((entry) => entry.id === productId && entry.unitModel===model);
   const models=[...new Set(catalog.map(p=>p.unitModel))].sort();
   const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
-  const reference=product?compatibilityReference(product):undefined;
   const checked=!!product&&bindingState?.id===product.id&&!bindingState.error;
   const useManual=core&&(!checked||!bindingState?.published);
   useEffect(()=>{let alive=true;setBindingState(undefined);if(!isOpen||!productId)return;const {db}=getFirebase();const processes=direct?['Performance'] as const:['GLT','Performance'] as const;Promise.all(processes.map(p=>getDocFromServer(doc(db,'sheetBindings',bindingId(productId,p))))).then(snapshots=>{if(alive)setBindingState({id:productId,published:snapshots.every((s,i)=>s.data()?.sheetId&&s.data()?.productId===productId&&s.data()?.process===processes[i])});},cause=>{if(alive)setBindingState({id:productId,published:false,error:String(cause.message??cause)});});return()=>{alive=false;};},[isOpen,productId,direct]);
@@ -120,11 +119,9 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-white">
-                Receive New Job Order (JO Receiving)
+                Receive Job Order
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Register component into QA pipeline with official server timestamp
-              </p>
+
             </div>
           </div>
 
@@ -161,9 +158,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                 placeholder="e.g. 2410007299"
                 className="w-full px-3 py-2 text-xs font-mono font-bold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
-              <span className="text-[10px] text-slate-400 mt-0.5 block">
-                Deterministic unique identifier
-              </span>
+
             </div>
 
             <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{direct?'Cylinder · Direct Performance':fixedGroup==='Engine'?'Engine · GLT-E':'PT-PPM · GLT-PT'}</p></div>
@@ -187,17 +182,14 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             </label>
             <label className="block text-sm">Product Master
               <select aria-label="Product Master" className="block w-full rounded border p-2" required disabled={!model} value={productId} onChange={e=>setProductId(e.target.value)}>
-                <option value="">Select component model</option>{catalog.filter(p=>p.unitModel===model&&(!search||(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase()))).map(p=><option key={p.id} value={p.id}>{p.component} · {p.id}</option>)}
+                <option value="">Select component model</option>{catalog.filter(p=>p.unitModel===model&&(!search||(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase()))).map(p=><option key={p.id} value={p.id}>{p.component}</option>)}
               </select>
             </label>
             {ready&&!catalog.length&&<p className="text-sm text-amber-700">No active eligible product master records. Ask QA Master to review the catalog.</p>}
-            {product&&reference&&<div className="rounded bg-slate-50 p-2 text-xs space-y-1">
-              <p className="font-semibold">{product.unitModel} · {product.component}</p>
-              <p>Standard routing reference (exceptions require review): {reference.rooms.join(', ')||'Not mapped'}</p>
-              {reference.issues.map(issue=><p key={issue} className="text-amber-700">{issue}</p>)}
-              <p>{bindingState?.error?'Checksheet status unavailable: '+bindingState.error:!checked?'Checking published checksheets…':bindingState?.published?'Digital inspection · approved checksheet available. Serial number required.':core?'Manual trial · no complete approved binding. Paper checksheet remains official.':'QA Master must publish the required checksheets before receiving.'}</p>
-              {product.source==='reference'&&<p>Bundled reference only · not an imported or approved live record.</p>}
-            </div>}
+            {product&&bindingState?.error&&<p role="alert" className="text-xs text-red-700">Checksheet unavailable: {bindingState.error}</p>}
+            {product&&!bindingState&&<p role="status" className="text-xs text-slate-500">Checking checksheet…</p>}
+            {product&&checked&&!bindingState?.published&&!core&&<p role="alert" className="text-xs text-amber-800">QA Master must publish the checksheet.</p>}
+            {product&&checked&&useManual&&<span className="inline-flex rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">Paper checksheet</span>}
           </div>
 
           {/* Serial Number & Delivery Priority */}
@@ -242,7 +234,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                       : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  Urgent Task
+                  Urgent
                 </button>
               </div>
             </div>

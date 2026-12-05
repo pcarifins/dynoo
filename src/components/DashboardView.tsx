@@ -51,22 +51,17 @@ export function DashboardView(props: {
     return witaRange(month+'-01',last);
   },[month]);
   const grain: Grain = 'week';
-  const [dimension,setDimension] = useState<Dimension>('group');
+  const dimension: Dimension = 'group';
   const [filters, setFilters] = useState<Filters>({ group: '', product: '', model: '' });
   const [retry, setRetry] = useState(0);
 
   return <div className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-bold">Monthly Performance</h1>
-        <p className="text-sm text-slate-600">Weekly evaluation · Monthly reporting · WITA</p></div>
+</div>
       <label className="text-sm font-medium">Reporting month<input aria-label="Reporting month" className={input} type="month" value={month}
         max={witaDay(Date.now()).slice(0,7)} min="2000-01" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)&&e.target.value<=witaDay(Date.now()).slice(0,7)&&e.target.value>='2000-01')setMonth(e.target.value);}} /></label>
     </header>
-    <div className="flex flex-wrap items-center gap-2 text-sm">
-      <label>Trend breakdown <select className="rounded border bg-white p-2" value={dimension} onChange={e=>setDimension(e.target.value as Dimension)}>
-        <option value="group">Component group</option><option value="product">Product</option><option value="model">Model</option><option value="station">Workstation</option>
-      </select></label>
-    </div>
     <Analytics key={`${range.fromMs}:${range.toMs}:${retry}`} {...props} range={range} grain={grain} dimension={dimension}
       filters={filters} setFilters={setFilters} retry={() => setRetry((value) => value + 1)} />
   </div>;
@@ -81,7 +76,6 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
   const [feed, setFeed] = useState(emptyKpiFeed);
   const [related, setRelated] = useState<Record<string, JobOrder | null>>({});
   const [joinError, setJoinError] = useState('');
-  const [trendPage, setTrendPage] = useState(0);
   const [agingPage, setAgingPage] = useState(0);
   const now = useServerNow();
   useEffect(() => subscribeKpiFeeds(db, range, setFeed, scope,true), [db, range, scope]);
@@ -110,7 +104,6 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
   const dates = `${witaDay(range.fromMs)} to ${witaDay(range.toMs - 1)} WITA`;
   const display = (value: number) => periodReady ? value : '—';
   const pageSize = 20;
-  const safeTrendPage = Math.min(trendPage, Math.max(0, Math.ceil(data.trends.length / pageSize) - 1));
   const safeAgingPage = Math.min(agingPage, Math.max(0, Math.ceil(data.activeAging.length / pageSize) - 1));
   function pages(page: number, total: number, setPage: (page: number) => void) {
     if (total <= pageSize) return;
@@ -169,7 +162,7 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
       </div>)}
     </dl>
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">Performance analytics</h2><button type="button" aria-expanded={showInsights} className="rounded-full border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-800" onClick={()=>setShowInsights(v=>!v)} aria-label="AI Summary">AI Summary</button></div>
-    {showInsights&&<section className={panel}><h3 className="font-semibold">AI Summary · selected month and filters</h3>{reportReady?<div className="grid gap-2 md:grid-cols-3 text-sm"><div><b>Output & quality</b><p>{data.received} received · {data.completed} final GOOD · {data.ngOrders} JO with NG. Performance FPY: {rate(data.firstPass.numerator,data.firstPass.denominator)}.</p></div><div><b>Lead time</b><p>{['Engine','Power Train','Cylinder'].map(k=>k+': '+formatDuration(data.leadTimeByFamily[k]?.average)).join(' · ')}. Total completed average {formatDuration(data.durations.total.average)}.</p></div><div><b>Current work in progress</b><p>{data.active} open JO; {data.unassignedPerformance} unassigned; {data.awaitingRetest} awaiting review. {data.retestRate.numerator} retested JO in period.</p></div></div>:<p className="text-sm">Summary requires a complete confirmed report.</p>}<p className="text-xs text-slate-500">Computed summary from selected KPI data; no external LLM or estimated values.</p></section>}
+    {showInsights&&<section className={panel}><h3 className="font-semibold">AI Summary · selected month and filters</h3>{reportReady?<div className="grid gap-2 md:grid-cols-3 text-sm"><div><b>Output & quality</b><p>{data.received} received · {data.completed} final GOOD · {data.ngOrders} JO with NG. Performance FPY: {rate(data.firstPass.numerator,data.firstPass.denominator)}.</p></div><div><b>Lead time</b><p>{['Engine','Power Train','Cylinder'].map(k=>k+': '+formatDuration(data.leadTimeByFamily[k]?.average)).join(' · ')}. Total completed average {formatDuration(data.durations.total.average)}.</p></div><div><b>Current work in progress</b><p>{data.active} open JO; {data.unassignedPerformance} unassigned; {data.awaitingRetest} awaiting review. {data.retestRate.numerator} retested JO in period.</p></div></div>:<p className="text-sm">Summary requires a complete confirmed report.</p>}<p className="text-xs text-slate-500">KPI-based summary</p></section>}
     <section className="grid gap-3 lg:grid-cols-2 items-stretch" aria-label="Weekly performance charts">
       <MetricChart title="Weekly testing achievement" series={[{name:'Received JO',color:'#0ea5e9',points:points(v=>v.received)},{name:'Final GOOD',color:'#10b981',points:points(v=>v.completed)}]}/>
       <MetricChart title="Weekly total Lead Time (hours)" series={['Engine','Power Train','Cylinder'].map((name,i)=>({name,color:['#2563eb','#0d9488','#9333ea'][i],points:points(v=>hour(v.leadTimeByFamily[name]?.average))}))} note="Completed JO; separate family averages. Missing values are blank."/>
@@ -178,10 +171,9 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
         {name:'GLT process',color:'#0ea5e9',points:points(v=>hour(v.durations.gltRun.average))},
         {name:'Testing waiting',color:'#f59e0b',points:points(v=>hour(v.durations.performanceWait.average))},
         {name:'Testing process',color:'#10b981',points:points(v=>hour(v.durations.performanceRun.average))}]} note="Independent stage averages; not an additive total."/>
-      <MetricChart title="Weekly performance first-pass yield (%)" line ceiling={100} series={[{name:'FPY',color:'#10b981',points:points(v=>v.firstPass.denominator?100*v.firstPass.numerator/v.firstPass.denominator:undefined)}]}/>
       <MetricChart title="Weekly NG and retest orders" series={[{name:'NG JO',color:'#ef4444',points:points(v=>v.ngOrders)},{name:'Retested JO',color:'#f59e0b',points:points(v=>v.retestRate.numerator)}]}/>
       <MetricChart title="Monthly workstation throughput" horizontal series={[{name:'Finished attempts (all judgments)',color:'#0ea5e9',points:data.stations.map(s=>({label:s.code,value:reportReady?s.finished:undefined}))}]}/>
-      <div className="lg:col-span-2"><YieldDonut ready={reportReady} good={data.firstPass.numerator} total={data.firstPass.denominator}/></div>
+      <YieldDonut ready={reportReady} good={data.firstPass.numerator} total={data.firstPass.denominator}/>
     </section>
     <section className={panel}><h2 className="font-bold">Weekly evaluation</h2>
       <p className="text-xs text-slate-600">{weeks.map(w=>w.label+': '+witaDay(w.range.fromMs).slice(5)+'–'+witaDay(w.range.toMs-1).slice(5)).join(' · ')}. Future weeks are blank; current week is partial.</p>
@@ -233,19 +225,6 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
       <p className="text-xs text-slate-600">Occupancy uses observed run intervals divided by elapsed calendar time. {
         partial ? 'The displayed estimate uses partial data. ' : ''
       }Operating hours and unrecorded runs are outside this calculation.</p>
-    </section>
-
-    <section className={panel}>
-      <h2 className="font-bold">Trends</h2>
-      {periodReady && !data.trends.length && <p className="text-sm text-slate-600">No timestamped activity matches the filters.</p>}
-      {periodReady && !!data.trends.length && <>
-        <Table columns={['Period (WITA)', 'Breakdown', 'Received', 'Completed GOOD', 'Finished attempts', 'NG attempts', 'Avg total Lead Time', 'Avg attempt process']}>
-          {data.trends.slice(safeTrendPage * pageSize, (safeTrendPage + 1) * pageSize).map((row) =>
-            <Row key={JSON.stringify([row.period, row.series])} cells={[row.period, row.series, row.received, row.completed, row.attempts, row.ng,
-              formatDuration(row.leadN ? row.leadMs / row.leadN : undefined), formatDuration(row.processN ? row.processMs / row.processN : undefined)]} />)}
-        </Table>
-        {pages(safeTrendPage, data.trends.length, setTrendPage)}
-      </>}
     </section>
 
     <section className={panel}>
