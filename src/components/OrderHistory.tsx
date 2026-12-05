@@ -118,6 +118,7 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
             </dl>
             {attempt.notes && <p className="mt-2 whitespace-pre-wrap text-slate-600">{attempt.notes}</p>}
             {attempt.overallResult==='NG'&&<AttemptPhoto id={attempt.id}/>}
+            <AttemptReport job={job} attempt={attempt} disabled={cached||loading||!!error}/>
           </details>
         ))}
       </section>
@@ -126,3 +127,5 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
 }
 
 function AttemptPhoto({id}:{id:string}){const [image,setImage]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);return <div className="mt-2"><button type="button" className="underline text-xs" disabled={busy} onClick={async()=>{if(image){setImage('');return;}setBusy(true);setMessage('');try{const row=(await getDocFromServer(doc(getFirebase().db,'attemptEvidence',id))).data();if(typeof row?.image==='string'&&row.image.startsWith('data:image/jpeg;base64,'))setImage(row.image);else setMessage('No photo evidence saved.');}catch{setMessage('Photo unavailable or access denied.');}finally{setBusy(false);}}}>{busy?'Loading photo…':image?'Hide evidence':'View NG photo evidence'}</button>{message&&<p className="text-xs">{message}</p>}{image&&<img src={image} alt="NG evidence" className="max-h-72 max-w-full object-contain rounded border mt-2"/>}</div>;}
+
+function AttemptReport({job,attempt,disabled}:{job:JobOrder;attempt:TestingAttempt;disabled:boolean}){const [busy,setBusy]=useState(false);const [error,setError]=useState('');return <div className="mt-2"><button type="button" disabled={busy||disabled} className="rounded border px-3 py-1 text-xs disabled:opacity-40" onClick={async()=>{setBusy(true);setError('');try{const {db,auth}=getFirebase();const uid=auth.currentUser?.uid;if(!uid)throw Error('Sign in to download evidence.');const confirmed=(await getDocFromServer(doc(db,'testingAttempts',attempt.id))).data();if(!confirmed||confirmed.joId!==job.id||auth.currentUser?.uid!==uid)throw Error('Attempt unavailable.');const {downloadInspectionRecord}=await import('../services/inspectionPdf');await downloadInspectionRecord(job,{...confirmed,id:attempt.id} as TestingAttempt,()=>auth.currentUser?.uid===uid);}catch(cause){setError(String(cause));}finally{setBusy(false);}}}>{busy?'Preparing…':'Download inspection record'}</button>{error&&<p role="alert" className="text-xs text-red-700">{error}</p>}</div>;}

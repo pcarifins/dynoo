@@ -5,6 +5,7 @@ import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
 import { formatFirestoreTimestamp, findJobOrder, loadPipelinePeriod } from '../services/db';
 
+import {stationQueue} from '../services/queue';
 import { witaRange,witaDay } from '../services/kpi';
 import { inScope, type OrderScope } from '../services/operationalQueries';
 interface JoPipelineViewProps {
@@ -89,7 +90,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   function downloadVisible(){
     const cell=(value:unknown)=>{let str=String(value??'');if(/^\s*[=+\-@]|^[\t\r\n]/.test(str))str="'"+str;return '"'+str.replace(/"/g,'""')+'"';};
     const header=['JO','Group','Component','Model','Serial number','Customer','Assembler','Status','GLT','Performance','Station','Queue','Priority','Received WITA','Completed WITA','Lead time hours'];
-    const rows=filteredJobs.map(j=>[j.joNumber,j.route==='Direct Cylinder'?'Cylinder':j.group,j.componentName,j.model,j.serialNumber,j.customer,j.assembler,j.status,j.gltStatus,j.performanceStatus,j.assignedStationCode,j.queueOrder,j.priority,formatFirestoreTimestamp(j.receivedAt),formatFirestoreTimestamp(j.finalGoodAt),j.receivedAt&&j.finalGoodAt&&j.finalGoodAt.toMillis()>=j.receivedAt.toMillis()?((j.finalGoodAt.toMillis()-j.receivedAt.toMillis())/3600000).toFixed(3):'']);
+    const rows=filteredJobs.map(j=>[j.joNumber,j.route==='Direct Cylinder'?'Cylinder':j.group,j.componentName,j.model,j.serialNumber,j.customer,j.assembler,j.status,j.gltStatus,j.performanceStatus,j.assignedStationCode,j.assignedStationCode&&j.status==='In Performance'&&!j.activeTest?stationQueue(jobOrders,j.assignedStationCode).findIndex(q=>q.id===j.id)+1:'',j.priority,formatFirestoreTimestamp(j.receivedAt),formatFirestoreTimestamp(j.finalGoodAt),j.receivedAt&&j.finalGoodAt&&j.finalGoodAt.toMillis()>=j.receivedAt.toMillis()?((j.finalGoodAt.toMillis()-j.receivedAt.toMillis())/3600000).toFixed(3):'']);
     const blob=new Blob(['\ufeff'+[header,...rows].map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
     const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=period?'DynoDyn-JO-'+period.from+'_'+period.to+'.csv':'DynoDyn-JO-Pipeline.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }

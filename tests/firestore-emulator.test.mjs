@@ -638,6 +638,7 @@ test('published digital revisions pin active runs and both UAT tracks use approv
   await operator.workflow.submitDigital({ joId: id, stationCode: 'GLT-E', workflowVersion: 1,
     testType: 'GLT', revisionId: pinned, answers, notes: '' });
   assert.equal((await attempts(id))[0].sheetRevisionId, pinned);
+  assert.equal(await operator.workflow.autoAllocate(id),'exception'); // individual dyno not yet approved
 
   await denied(setDoc(doc(admin.db, 'systemConfig', 'checksheets'), { enabled: true }));
   const activation = await fetch(`http://${firestoreAddress}/v1/projects/${projectId}/databases/(default)/documents/systemConfig/checksheets`, {
@@ -654,6 +655,33 @@ test('published digital revisions pin active runs and both UAT tracks use approv
       {kind:'ROOM_COMPATIBILITY_DRAFT',productId,proposedStationCodes:[station]},0);
     await approveRoomProposal(qaMaster.db,productId,1,qaMaster.uid);
   }
+  assert.equal(await operator.workflow.autoAllocate(id),'assigned');
+  assert.equal((await job(id)).assignedStationCode,'D1');
+  assert.equal(await operator.workflow.autoAllocate(id),'not-needed');
+  const autoOrder=await operator.workflow.createJobOrder({...registration(idFor('AUTO-QUEUE')),productId:product,componentName:engine.component,model:engine.unitModel});
+  await startGlt(autoOrder,0);
+  const autoRevision=(await job(autoOrder)).activeTest.sheetRevisionId;
+  const autoSheet=await read(admin.db,'sheetRevisions',autoRevision);
+  const goodAnswers=Object.fromEntries(autoSheet.fields.map(f=>[f.id,'GOOD']));
+  await operator.workflow.submitDigital({joId:autoOrder,stationCode:'GLT-E',workflowVersion:1,testType:'GLT',revisionId:autoRevision,answers:goodAnswers,notes:''});
+  await denied(updateDoc(doc(otherDyno.db,'jobOrders',autoOrder),{assignedStation:'Dyno 1',assignedStationCode:'D1',queueOrder:1,workflowVersion:3,updatedAt:serverTimestamp()}));
+  assert.equal(await operator.workflow.autoAllocate(autoOrder),'assigned');
+  const a=await job(id),b=await job(autoOrder);
+  const ready=(await getDocsFromServer(query(collection(supervisor.db,'jobOrders'),where('status','==','In Performance')))).docs.map(d=>({...d.data(),id:d.id})).filter(o=>o.assignedStationCode==='D1'&&!o.activeTest).sort((x,y)=>x.queueOrder-y.queueOrder||(x.receiveDate?.toMillis()??0)-(y.receiveDate?.toMillis()??0)||x.id.localeCompare(y.id));
+  const idx=ready.findIndex(o=>o.id===autoOrder);assert.ok(idx>0);
+  const previous=ready[idx-1];
+  await supervisor.workflow.moveQueue({joId:autoOrder,otherId:previous.id,stationCode:'D1',version:b.workflowVersion,otherVersion:previous.workflowVersion,direction:-1,ordered:ready.map(o=>({id:o.id,version:o.workflowVersion}))});
+  assert.ok((await job(autoOrder)).queueOrder<(await job(previous.id)).queueOrder);
+  const photoOrder=await operator.workflow.createJobOrder({...registration(idFor('PHOTO')),productId:product,componentName:engine.component,model:engine.unitModel});
+  await startGlt(photoOrder,0);const photoRev=(await job(photoOrder)).activeTest.sheetRevisionId;
+  const photoSheet=await read(admin.db,'sheetRevisions',photoRev);const badAnswers=Object.fromEntries(photoSheet.fields.map((f,i)=>[f.id,i===0?'NG':'GOOD']));
+  await assert.rejects(operator.workflow.submitDigital({joId:photoOrder,stationCode:'GLT-E',workflowVersion:1,testType:'GLT',revisionId:photoRev,answers:badAnswers,notes:''}),/observation/);
+  const evidence='data:image/jpeg;base64,/9j/2Q==';
+  await operator.workflow.submitDigital({joId:photoOrder,stationCode:'GLT-E',workflowVersion:1,testType:'GLT',revisionId:photoRev,answers:badAnswers,notes:'Photo test',photoEvidence:evidence});
+  const photoAttempt=(await attempts(photoOrder))[0];assert.equal(photoAttempt.overallResult,'NG');
+  assert.equal((await read(supervisor.db,'attemptEvidence',photoAttempt.id)).image,evidence);
+  await denied(getDocFromServer(doc(unprovisioned.db,'attemptEvidence',photoAttempt.id)));
+  await denied(updateDoc(doc(operator.db,'attemptEvidence',photoAttempt.id),{image:'other'}));
   const glt = await client('digital-uat-glt', 'operator', [plan.glt[0]], true, true);
   const gltPowerTrain=await client('digital-uat-glt-pt','operator',[plan.glt[1]],true,true);
   const dyno = await client('digital-uat-dyno', 'operator', plan.dyno, true, true);

@@ -198,7 +198,7 @@ service cloud.firestore {
         data.compatibilityRequired == true && (!direct || standardCylinder(product.component) || explicitCylinderApproval(id)) &&
         data.componentModel == product.get('modelName', data.componentName) &&
         (data.get('inspectionMode','') == 'manual' ||
-          (publishedBinding(id, 'GLT') && publishedBinding(id, 'Performance')));
+          ((direct || publishedBinding(id, 'GLT')) && publishedBinding(id, 'Performance')));
     }
 
     function pinned(run, order) {
@@ -219,7 +219,7 @@ service cloud.firestore {
           ('GLT-PT' in profile.stationCodes && data.group == 'Power Train')))) &&
         (manual ? coreTrial() && !testOrder(id) : !('inspectionMode' in data) &&
           (!coreTrial() || productId != null || testOrder(id))) &&
-        (!direct || (manual && productId != null)) &&
+        (!direct || productId != null) &&
         (productId == null ? !digitalRequired() && !('compatibilityRequired' in data) &&
           !('componentModel' in data) && request.auth.token.aud != 'dynodyn-staging' :
           text(productId, 1, 120) && (!productId.matches('^test-.*') || manualOrder(data.joNumber)) &&
@@ -252,6 +252,13 @@ service cloud.firestore {
         compatibleRun(before,after.assignedStationCode) &&
         validStation(after.assignedStationCode, after.assignedStation, directCylinder(before) ? 'Engine' : before.group,
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
+    }
+
+    function reorderWaiting(before,after) {
+      return before.status == 'In Performance' && performanceReady(before) &&
+        before.get('activeTest',null) == null && before.get('assignedStationCode',null) != null &&
+        only(['queueOrder','workflowVersion','updatedAt']) && after.queueOrder is int &&
+        after.queueOrder >= 1 && after.queueOrder <= 999;
     }
 
     function autoDispatch(before, after, profile) {
@@ -353,13 +360,13 @@ service cloud.firestore {
       return validProfile(profile) &&
         (profile.role == 'operator'
           ? (before.get('activeTest', null) == null
-              ? (started(before, after, profile) || autoDispatch(before,after,profile))
+              ? (after.get('activeTest',null) != null ? started(before,after,profile) : autoDispatch(before,after,profile))
               : text(attemptId, 1, 128) && attemptId != before.get('lastAttemptId', null) &&
                 linkedAttemptTransition(joId, before, after, profile.displayName))
           : profile.role in ['supervisor', 'admin'] &&
             (before.status in ['Retest Review', 'MRI Review']
               ? text(before.get('lastAttemptId', null), 1, 128) && reopenForRetest(joId, before, after, profile)
-              : dispatch(before, after)));
+              : (reorderWaiting(before,after) || dispatch(before, after))));
     }
 
     function gltMeasurement(data, key) {

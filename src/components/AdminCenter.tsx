@@ -119,7 +119,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
         </section>
       </>)}
     </section>}
-    {!staff && !roomMaster && (!inSheet || !!selected) && <div className={inSheet?'space-y-3':'grid gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]'}>
+    {!staff && !roomMaster && (!inSheet || !!id) && <div className={inSheet?'space-y-3':'grid gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]'}>
       <div className={inSheet?"hidden":"space-y-2"}>
         <input aria-label="Filter master records" placeholder="Filter master records" value={search} onChange={(event) => {setSearch(event.target.value);setPage(0);}} className="w-full rounded border p-2 text-sm" />
         {tab==='catalogProducts'&&<label className="block text-xs">Component group<select className="block w-full rounded border p-2 text-sm" value={groupFilter} onChange={e=>{setGroupFilter(e.target.value);setPage(0);}}><option value="">All groups</option>{['Engine','PT-PPM','Cylinder'].map(g=><option key={g}>{g}</option>)}</select></label>}
@@ -147,6 +147,7 @@ export function AdminCenter({ role, uid, stations, administration=false }: { rol
             const name=masterName.trim(); const key=selected?.id??('master-'+crypto.randomUUID());
             await saveDraft(db,tab as CatalogCollection,key,{name,active:masterActive},selected?.revision??0);
           },'Master record saved.')}>Save master record</button></div>}
+        {selected&&['catalogProducts','catalogTemplates'].includes(tab)&&<button type="button" disabled={busy} className="rounded border px-3 py-2 text-sm" onClick={()=>{const {id:_id,revision:_rev,updatedAt:_time,status:_status,sourceCommit:_source,...copy}=JSON.parse(content);edit();setId((tab==='catalogProducts'?'pm-':'tmpl-')+crypto.randomUUID());setContent(JSON.stringify(tab==='catalogProducts'?{...copy,unitModel:'',code:'',modelName:''}:{...copy,name:copy.name+' (copy)',compatibleProductIds:[]},null,2));}}>{tab==='catalogProducts'?'Clone product':'Clone template'}</button>}
         {visual&&id&&<><p className="text-xs text-slate-500">{selected?'Draft revision '+selected.revision:'New draft'} · ID: {id}</p><VisualMasterEditor key={tab+id} kind={tab} data={visualData} onChange={v=>{setContent(JSON.stringify(v,null,2));setReviewed(false);}} links={linked} disabled={busy}/><button type="button" className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-40" disabled={busy||!linkReady} onClick={()=>void action(async()=>{const data=JSON.parse(content);validateVisualMaster(tab,data,linked,id);let key=id;if(tab==='catalogRelationships'){key=data.productId+'--'+data.process;if(selected&&key!==id)throw Error('Create a new relationship to change its product or process.');}await saveDraft(db,tab as CatalogCollection,key,data,selected?.revision??0);},'Draft saved.')}>Save draft</button> <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={()=>edit()}>Cancel</button></>}
         {visual&&!id&&<p className="rounded border p-4 text-sm text-slate-500">Select a master record to edit, or create a new draft.</p>}
         {!simpleMaster && !visual && <><label className="block text-sm">Record ID

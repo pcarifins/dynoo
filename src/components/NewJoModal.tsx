@@ -1,7 +1,7 @@
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { getFirebase } from '../services/firebase';
 import { listCatalog } from '../services/catalog';
-import type { Product } from '../services/checksheets';
+import {bindingId,type Product} from '../services/checksheets';
 import {receivingProducts,compatibilityReference,type ReceivingProduct} from '../services/roomMaster';
 import React, { useEffect, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
@@ -33,6 +33,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [assemblers, setAssemblers] = useState<{ id: string; name: string }[]>([]);
   const [catalogRequired, setCatalogRequired] = useState(false);
   const [core, setCore] = useState(false);
+  const [bindingState,setBindingState]=useState<{id:string;published:boolean;error?:string}>();
   const [ready, setReady] = useState(false);
   const [productId, setProductId] = useState('');
   const [assembler, setAssembler] = useState('');
@@ -42,6 +43,9 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const models=[...new Set(catalog.map(p=>p.unitModel))].sort();
   const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
   const reference=product?compatibilityReference(product):undefined;
+  const checked=!!product&&bindingState?.id===product.id&&!bindingState.error;
+  const useManual=core&&(!checked||!bindingState?.published);
+  useEffect(()=>{let alive=true;setBindingState(undefined);if(!isOpen||!productId)return;const {db}=getFirebase();const processes=direct?['Performance'] as const:['GLT','Performance'] as const;Promise.all(processes.map(p=>getDocFromServer(doc(db,'sheetBindings',bindingId(productId,p))))).then(snapshots=>{if(alive)setBindingState({id:productId,published:snapshots.every((s,i)=>s.data()?.sheetId&&s.data()?.productId===productId&&s.data()?.process===processes[i])});},cause=>{if(alive)setBindingState({id:productId,published:false,error:String(cause.message??cause)});});return()=>{alive=false;};},[isOpen,productId,direct]);
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
@@ -75,7 +79,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       return;
     }
 
-    if (!ready || !product || (catalogRequired && product.source!=='live')) {
+    if (!ready || !product || !checked || (!core&&!bindingState?.published) || (catalogRequired && product.source!=='live')) {
       setErrorMsg('Select an active Product Master record.');
       return;
     }
@@ -83,7 +87,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     try {
       await createJobOrder({
         joNumber: joNumber.trim(),
-        expectedManual: core,
+        expectedManual: useManual,
         receivingStationCode,
         customer,
         productId: product.id,
@@ -201,7 +205,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               <p className="font-semibold">{product.unitModel} · {product.component}</p>
               <p>Standard routing reference (exceptions require review): {reference.rooms.join(', ')||'Not mapped'}</p>
               {reference.issues.map(issue=><p key={issue} className="text-amber-700">{issue}</p>)}
-              <p>{core?'Manual trial: product identity and workstation compatibility enforced; official manual checksheet retained.': 'Published checksheets remain required by existing workflow.'}</p>
+              <p>{bindingState?.error?'Checksheet status unavailable: '+bindingState.error:!checked?'Checking published checksheets…':bindingState?.published?'Digital inspection · approved checksheet available. Serial number required.':core?'Manual trial · no complete approved binding. Paper checksheet remains official.':'QA Master must publish the required checksheets before receiving.'}</p>
               {product.source==='reference'&&<p>Bundled reference only · not an imported or approved live record.</p>}
             </div>}
           </div>
@@ -214,7 +218,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               </label>
               <input
                 type="text"
-                required={!core}
+                required={!useManual}
                 maxLength={120}
                 value={serialNumber}
                 onChange={(e) => setSerialNumber(e.target.value)}
@@ -266,7 +270,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !ready || !product}
+              disabled={isSubmitting || !ready || !product || !checked || (!core&&!bindingState?.published)}
               className="px-5 py-2 text-xs font-bold bg-[#0F2744] hover:bg-slate-800 text-amber-400 rounded-lg transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
             >
               {isSubmitting ? (

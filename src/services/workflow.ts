@@ -122,7 +122,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if(assembly && (!Number.isFinite(assembly.getTime()) || new Date(assembly.getTime()+28800000).toISOString().slice(0,10)!==input.assemblyDate || assembly.getTime()>Date.now())) {
         throw new Error('Enter an actual assembly date in WITA.');
       }
-      if(direct && (!manual || !governed))throw new Error('Cylinder receiving requires a registered product and manual Core Trial.');
+      if(direct && !governed)throw new Error('Cylinder receiving requires a registered product.');
       let componentModel:string|undefined;
       let assignedStation:string|null=null;
       if (input.productId) {
@@ -136,7 +136,7 @@ export function createWorkflow(db: Firestore, uid: string) {
           componentModel=product.modelName ?? product.component;
           if(direct)assignedStation=(await stationFor(tx,'TB-CYL','Engine','Performance')).name;
         }
-        if(!manual) for (const process of ['GLT', 'Performance'] as const) {
+        if(!manual) for (const process of (direct?['Performance']:['GLT','Performance'])) {
           const binding = (await tx.get(doc(db, 'sheetBindings', bindingId(input.productId, process)))).data();
           if (!binding?.sheetId || binding.productId !== input.productId || binding.process !== process) {
             throw new Error(`Quality Engineering must publish the ${process} checksheet for this product before JO receiving.`);
@@ -200,7 +200,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       const approval=(await tx.get(doc(db,'roomApprovals',order.productId))).data();
       if(product.compGroup==='Engine'&&!approval)return 'exception'; // individual dyno capability must be approved once
       const relation=approval?undefined:(await tx.get(doc(db,'catalogRelationships',order.productId+'--Performance'))).data();
-      const codes:string[]=approval?.productId===order.productId&&Array.isArray(approval.stationCodes)?approval.stationCodes:approval?[]:standardRoomCodes({active:product.active,unitModel:product.unitModel,component:product.component,compGroup:product.compGroup},relation);
+      const codes:string[]=approval&&approval.productId===order.productId&&Array.isArray(approval.stationCodes)?approval.stationCodes:approval?[]:standardRoomCodes({active:product.active,unitModel:product.unitModel,component:product.component,compGroup:product.compGroup},relation);
       const validCodes=[...new Set(codes)].filter(c=>['D1','D2','D3','TB1','TB2','TB3','MB'].includes(c));
       const stations=await Promise.all(validCodes.map(async c=>(await tx.get(stationRef(c))).data()));
       const candidates=stations.filter((st):st is DocumentData=>!!st&&st.status!=='Maintenance'&&['Engine Dynamometer Bays','Power Train & Bench Stations'].includes(st.category)&&Array.isArray(st.compatibleGroups)&&st.compatibleGroups.includes(order.group));
@@ -223,11 +223,9 @@ export function createWorkflow(db: Firestore, uid: string) {
       if(entries.some(e=>!e.data||e.data.status!=='In Performance'||e.data.activeTest||e.data.assignedStationCode!==input.stationCode||(e.data.workflowVersion??0)!==e.version))throw Error('Queue changed. Review the current queue.');
       const a=entries.findIndex(e=>e.id===input.joId),b=entries.findIndex(e=>e.id===input.otherId);
       if(a<0||b!==a+input.direction||entries[a].version!==input.version||entries[b].version!==input.otherVersion)throw Error('Queue changed. Review the current queue.');
-      const first=entries[a],second=entries[b];const x=Number(first.data!.queueOrder),y=Number(second.data!.queueOrder);
-      const change=(e:typeof first,queueOrder:number)=>tx.update(orderRef(e.id),{queueOrder,workflowVersion:e.version+1,updatedAt:serverTimestamp()});
-      if(x!==y){change(first,y);change(second,x);}
-      else{if(entries.length>6)throw Error('Legacy duplicate queue keys: reorder after consolidating the waiting queue to six or fewer records.');
-        [entries[a],entries[b]]=[entries[b],entries[a]];entries.forEach((e,i)=>{if(e.data!.queueOrder!==i+1)change(e,i+1);});}
+      if(entries.length>450)throw Error('Queue exceeds the safe transaction size. Narrow the operational backlog before reordering.');
+      [entries[a],entries[b]]=[entries[b],entries[a]];
+      entries.forEach((e,i)=>{if(e.data!.queueOrder!==i+1)tx.update(orderRef(e.id),{queueOrder:i+1,workflowVersion:e.version+1,updatedAt:serverTimestamp()});});
     });
   }
 
