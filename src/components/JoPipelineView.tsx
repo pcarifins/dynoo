@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, ArrowUpDown, ChevronUp, ChevronDown } from 'lucide-react';
+import { Search, ArrowUpDown, ChevronUp, ChevronDown, Download } from 'lucide-react';
 import { LiveElapsed } from './ProcessTiming';
 import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
@@ -72,6 +72,13 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
     return true;
   });
 
+  function downloadVisible(){
+    const cell=(value:unknown)=>{let str=String(value??'');if(/^[=+\-@\t\r]/.test(str))str="'"+str;return '"'+str.replace(/"/g,'""')+'"';};
+    const header=['JO','Group','Component','Model','Serial number','Customer','Assembler','Status','GLT','Performance','Station','Queue','Priority','Received WITA','Completed WITA','Lead time hours'];
+    const rows=filteredJobs.map(j=>[j.joNumber,j.route==='Direct Cylinder'?'Cylinder':j.group,j.componentName,j.model,j.serialNumber,j.customer,j.assembler,j.status,j.gltStatus,j.performanceStatus,j.assignedStationCode,j.queueOrder,j.priority,formatFirestoreTimestamp(j.receivedAt),formatFirestoreTimestamp(j.finalGoodAt),j.receivedAt&&j.finalGoodAt?((j.finalGoodAt.toMillis()-j.receivedAt.toMillis())/3600000).toFixed(3):'']);
+    const blob=new Blob(['\ufeff'+[header,...rows].map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='DynoDyn-JO-Pipeline.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
   return (
     <div className="space-y-6">
       
@@ -199,6 +206,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
+        <button type="button" onClick={downloadVisible} disabled={!filteredJobs.length} className="flex items-center gap-2 rounded-md border px-3 py-2 font-semibold disabled:opacity-50"><Download className="h-4 w-4"/>Download CSV ({filteredJobs.length})</button><span className="text-xs text-slate-500">Visible filtered rows only · current workspace scope</span>
         {onOpenNewJo && <button type="button" onClick={onOpenNewJo}
           className="rounded-md bg-slate-900 px-3 py-2 font-semibold text-white">Receive New JO</button>}
         <button type="button" className="underline disabled:opacity-50" disabled={!searchQuery.trim() || lookingUp} onClick={lookup}>

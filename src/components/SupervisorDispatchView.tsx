@@ -2,7 +2,7 @@ import { useEffect,useState } from 'react';
 import { getFirebase } from '../services/firebase';
 import {collection,onSnapshot,type DocumentData} from 'firebase/firestore';
 import {standardRoomCodes} from '../services/roomMaster';
-import { SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import { allocateWorkstation } from '../services/db';
 import { RetestReview } from './RetestReview';
@@ -17,6 +17,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
   const [searchQuery, setSearchQuery] = useState('');
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [pendingOrder, setPendingOrder] = useState('');
+  const [queues,setQueues]=useState<Record<string,string>>({});const [showSuggestions,setShowSuggestions]=useState(false);
   const [error, setError] = useState('');
   const [catalog,setCatalog]=useState<Record<string,DocumentData[]>>({});
   useEffect(()=>{
@@ -40,7 +41,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
     return [p.id,{codes,exception:!codes.length,engine:p.compGroup==='Engine'&&!approved}];
   }));
 
-  async function handleAllocation(job: JobOrder, stationCode: string) {
+  async function handleAllocation(job: JobOrder, stationCode: string, queueOrder:number) {
     setError('');
     if(job.productId && mapping[job.productId]?.engine &&
       !window.confirm('Confirm the actual dyno capacity, fixture and model capability for this job before assignment.'))return;
@@ -48,7 +49,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
     try {
       await allocateWorkstation({
         joId: job.id, workflowVersion: job.workflowVersion ?? 0,
-        stationCode, queueOrder: job.queueOrder || 99,
+        stationCode, queueOrder,
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -79,7 +80,8 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
             <input className="mt-1 block w-full max-w-md rounded-md border border-slate-300 p-2"
               value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="JO number, model or component" />
           </label>
-          <p className="text-xs text-slate-600">Recommendation uses compatible, non-maintenance stations ranked by observed assigned JO load. Supervisor must verify capability and approve each assignment; no automatic allocation.</p>
+          <div className="flex items-center gap-2"><button type="button" aria-expanded={showSuggestions} className="flex items-center gap-1 rounded-full border border-blue-200 text-blue-800 px-3 py-1 text-xs font-semibold" onClick={()=>setShowSuggestions(v=>!v)}><Sparkles className="h-4 w-4"/>AI suggestion</button><span className="text-xs text-slate-500">Pre-filled recommendation · SPV confirms</span></div>
+          {showSuggestions&&<div className="rounded-lg bg-blue-50 p-3 text-sm"><b>Dispatch suggestion</b><p>{readyOrders.filter(j=>!j.assignedStationCode&&!j.activeTest).length} unassigned in this view. Compatible non-maintenance rooms ranked by observed assigned JO load; change room or queue before Assign. Rule-based recommendation, not generative AI.</p></div>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {!readyOrders.length && <p className="text-sm text-slate-600">No matching job orders are awaiting performance testing.</p>}
           {readyOrders.map((job) => {
@@ -89,24 +91,27 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
               (job.route==='Direct Cylinder' ? station.code==='TB-CYL' : station.compatibleGroups.includes(job.group)) &&
               (!job.compatibilityRequired || (mappingReady && !!policy?.codes.includes(station.code))));
             const recommendation = !job.assignedStationCode&&!job.activeTest ? [...stations].sort((a,b)=>load(a.code)-load(b.code)||a.code.localeCompare(b.code))[0] : undefined;
-            const choice = selections[job.id] ?? job.assignedStationCode ?? '';
+            const choice = selections[job.id] ?? job.assignedStationCode ?? recommendation?.code ?? '';
+            const nextQueue=Math.min(999,Math.max(0,...jobOrders.filter(j=>j.id!==job.id&&j.status==='In Performance'&&j.assignedStationCode===choice).map(j=>j.queueOrder||0))+1);
+            const queue=Number(queues[job.id]??(choice===job.assignedStationCode?job.queueOrder||1:nextQueue));
             return (
               <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
                 <div>
                   {onDetail?<button type="button" className="font-semibold underline text-left" onClick={()=>onDetail(job)}>{job.joNumber} · {job.componentName}</button>:<p className="font-semibold">{job.joNumber} · {job.componentName}</p>}
                   <p className="text-slate-600">{job.assignedStation || 'Unassigned'}</p>
-                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO <button type="button" className="ml-1 underline" onClick={()=>setSelections(prev=>({...prev,[job.id]:recommendation.code}))}>Use suggestion</button></p>}
+                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO</p>}
                   {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}
                 </div>
                 <div className="flex items-center gap-2">
                   <select aria-label={`Workstation for ${job.joNumber}`} className="rounded-md border border-slate-300 p-2" value={choice}
-                    onChange={(event) => setSelections((previous) => ({ ...previous, [job.id]: event.target.value }))}>
+                    disabled={!!job.activeTest||!!pendingOrder} onChange={(event) => {setSelections((previous) => ({ ...previous, [job.id]: event.target.value }));setQueues(previous=>{const copy={...previous};delete copy[job.id];return copy;});}}>
                     <option value="">Select workstation</option>
                     {stations.map((station) => <option key={station.id} value={station.code}>{station.name}</option>)}
                   </select>
+                  <label className="text-xs">Queue<input aria-label={'Queue for '+job.joNumber} type="number" min={1} max={999} className="block w-20 rounded border p-2" value={queues[job.id]??queue} disabled={!!job.activeTest||!!pendingOrder} onChange={e=>setQueues(prev=>({...prev,[job.id]:e.target.value}))}/></label>
                   <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-50"
-                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || choice === job.assignedStationCode}
-                    onClick={() => handleAllocation(job, choice)}>
+                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || !Number.isInteger(queue)||queue<1||queue>999||(choice === job.assignedStationCode&&queue===job.queueOrder)}
+                    onClick={() => handleAllocation(job, choice,queue)}>
                     {pendingOrder === job.id ? 'Saving…' : 'Assign'}
                   </button>
                 </div>

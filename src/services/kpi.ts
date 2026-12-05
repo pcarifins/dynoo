@@ -201,6 +201,7 @@ export function calculateKpis(input: {
       retestRun: summary(retests.map((a) => length(a.startedAt, a.finishedAt))),
       total: summary(completed.map((j) => length(j.receivedAt, j.finalGoodAt))),
     },
+    leadTimeByFamily: Object.fromEntries(['Engine','Power Train','Cylinder'].map(family=>[family,summary(completed.filter(j=>(j.route==='Direct Cylinder'?'Cylinder':j.group)===family).map(j=>length(j.receivedAt,j.finalGoodAt)))])),
     trends: [...rows.values()].sort((a, b) => a.period.localeCompare(b.period) || a.series.localeCompare(b.series)),
     stations,
     dimensions: {

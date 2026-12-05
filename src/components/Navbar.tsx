@@ -3,7 +3,7 @@ import type {StaffRole} from '../types';
 export function Navbar({role,stationOnly,view,select,hub,account,connection}:{role:StaffRole;stationOnly:boolean;view:string;select:(v:string)=>void;hub:()=>void;account:ReactNode;connection:string}){
   const tabs=role==='operator'?[['station',stationOnly?'My Workbench':'GLT Workspace'],['pipeline','JO Pipeline']]:
     role==='qaMaster'?[['qamaster','Master Data'],['pipeline','JO Pipeline'],['dashboard','Quality Metrics']]:
-    role==='supervisor'?[['dashboard','Dashboard'],['supervisor','AI Dispatch & Allocation'],['pipeline','JO Pipeline'],['analytics','Analytics']]:
+    role==='supervisor'?[['dashboard','Dashboard'],['supervisor','Allocation'],['pipeline','JO Pipeline'],['analytics','Analytics']]:
     role==='monitoring'?[['dashboard','Dashboard'],['pipeline','JO Pipeline']]:
     [['dashboard','Dashboard'],['pipeline','JO Pipeline'],['glt','GLT queue'],['performance','Performance queue']];
   if(role==='admin') tabs.push(['supervisor','Allocation'],['retest','Retest Review']);

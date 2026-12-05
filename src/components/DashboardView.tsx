@@ -129,7 +129,8 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
     }
     return result;
   },[range,now,scope,feed.data,activeOrders,workstations,related,filters,dimension]);
-  const reportReady=periodReady && !missing && !joinError && !feed.truncated.length;
+  const reportReady=periodReady && !missing && !joinError && !feed.truncated.length && !feed.cached && !feed.pending && synced;
+  const [showInsights,setShowInsights]=useState(false);
   const hour=(v:number|undefined)=>v===undefined?undefined:v/3600000;
   const points=(fn:(v:typeof data)=>number|undefined)=>weeks.map(w=>({label:w.label,value:reportReady&&!w.future?fn(w.data):undefined}));
   return <div className="space-y-4">
@@ -167,9 +168,11 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
         <dt className="text-xs text-slate-600">{label}</dt><dd className={'mt-2 text-xl font-bold tabular-nums break-words '+color}>{value}</dd>
       </div>)}
     </dl>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">Performance analytics</h2><button type="button" aria-expanded={showInsights} className="rounded-full border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-800" onClick={()=>setShowInsights(v=>!v)}>✦ AI suggestion</button></div>
+    {showInsights&&<section className={panel}><h3 className="font-semibold">Quick insights</h3>{reportReady?<p className="text-sm">{data.unassignedPerformance} unassigned performance JO; {data.awaitingRetest} awaiting review. {data.durations.performanceWait.average!==undefined&&data.durations.gltWait.average!==undefined?(data.durations.performanceWait.average>data.durations.gltWait.average?'Average performance wait exceeds GLT wait — review allocation.':'GLT wait is at least as long as performance wait — review receiving and inspection.'): 'Waiting-time comparison needs more recorded timestamps.'} {data.firstPass.denominator?'Performance FPY '+rate(data.firstPass.numerator,data.firstPass.denominator)+'.':''}</p>:<p className="text-sm">Suggestions require a complete confirmed report.</p>}<p className="text-xs text-slate-500">Rule-based insight from selected period and filters; no external AI service.</p></section>}
     <section className="grid gap-3 lg:grid-cols-2" aria-label="Weekly performance charts">
       <MetricChart title="Weekly testing achievement" series={[{name:'Received JO',color:'#0ea5e9',points:points(v=>v.received)},{name:'Final GOOD',color:'#10b981',points:points(v=>v.completed)}]}/>
-      <MetricChart title="Weekly total Lead Time (hours)" line series={[{name:'Average total LT',color:'#9333ea',points:points(v=>hour(v.durations.total.average))}]}/>
+      <MetricChart title="Weekly total Lead Time (hours)" series={['Engine','Power Train','Cylinder'].map((name,i)=>({name,color:['#2563eb','#0d9488','#9333ea'][i],points:points(v=>hour(v.leadTimeByFamily[name]?.average))}))} note="Completed JO; separate family averages. Missing values are blank."/>
       <MetricChart title="Waiting and process time (hours)" series={[
         {name:'GLT waiting',color:'#94a3b8',points:points(v=>hour(v.durations.gltWait.average))},
         {name:'GLT process',color:'#0ea5e9',points:points(v=>hour(v.durations.gltRun.average))},
@@ -177,7 +180,8 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
         {name:'Testing process',color:'#10b981',points:points(v=>hour(v.durations.performanceRun.average))}]} note="Independent stage averages; not an additive total."/>
       <MetricChart title="Weekly performance first-pass yield (%)" line ceiling={100} series={[{name:'FPY',color:'#10b981',points:points(v=>v.firstPass.denominator?100*v.firstPass.numerator/v.firstPass.denominator:undefined)}]}/>
       <MetricChart title="Weekly NG and retest orders" series={[{name:'NG JO',color:'#ef4444',points:points(v=>v.ngOrders)},{name:'Retested JO',color:'#f59e0b',points:points(v=>v.retestRate.numerator)}]}/>
-      <MetricChart title="Monthly workstation throughput" series={[{name:'Finished attempts (all judgments)',color:'#0ea5e9',points:data.stations.map(s=>({label:s.code,value:reportReady?s.finished:undefined}))}]}/>
+      <MetricChart title="Monthly workstation throughput" horizontal series={[{name:'Finished attempts (all judgments)',color:'#0ea5e9',points:data.stations.map(s=>({label:s.code,value:reportReady?s.finished:undefined}))}]}/>
+      <YieldDonut ready={reportReady} good={data.firstPass.numerator} total={data.firstPass.denominator}/>
     </section>
     <section className={panel}><h2 className="font-bold">Weekly evaluation</h2>
       <p className="text-xs text-slate-600">{weeks.map(w=>w.label+': '+witaDay(w.range.fromMs).slice(5)+'–'+witaDay(w.range.toMs-1).slice(5)).join(' · ')}. Future weeks are blank; current week is partial.</p>
@@ -260,23 +264,29 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
 }
 
 type MetricSeries={name:string;color:string;points:{label:string;value:number|undefined}[]};
-function MetricChart({title,series,line=false,ceiling,note}:{title:string;series:MetricSeries[];line?:boolean;ceiling?:number;note?:string}){
+function MetricChart({title,series,line=false,horizontal=false,ceiling,note}:{title:string;series:MetricSeries[];line?:boolean;horizontal?:boolean;ceiling?:number;note?:string}){
+  const [hover,setHover]=useState('');
   const labels=series[0]?.points.map(p=>p.label)??[];
   const values=series.flatMap(s=>s.points.map(p=>p.value)).filter((v):v is number=>v!==undefined);
   const max=ceiling??Math.max(1,...values);
   const width=480,height=190,left=42,top=15,bottom=145,step=(width-left-12)/Math.max(1,labels.length);
   const x=(i:number)=>left+step*(i+.5),y=(v:number)=>bottom-(bottom-top)*v/max;
   return <section className={panel}><h2 className="font-bold">{title}</h2>
-    {values.length===0?<div className="min-h-36 grid place-items-center text-sm text-slate-500">No confirmed data available</div>:<svg role="img" aria-label={title} viewBox={`0 0 ${width} ${height}`} className="w-full">
+    {values.length===0?<div className="min-h-36 grid place-items-center text-sm text-slate-500">No confirmed data available</div>:horizontal?<div className="space-y-2">{series[0]?.points.map(p=><div key={p.label} className="grid grid-cols-[44px_1fr_42px] items-center gap-2 text-xs"><b>{p.label}</b><div className="h-4 rounded bg-slate-100"><div tabIndex={0} onFocus={()=>setHover(p.label+': '+(p.value??'—'))} onMouseEnter={()=>setHover(p.label+': '+(p.value??'—'))} onMouseLeave={()=>setHover('')} title={p.label+': '+(p.value??'—')} className="h-full rounded" style={{width:((p.value??0)/max*100)+'%',background:series[0].color}}/></div><span>{p.value??'—'}</span></div>)}</div>:<svg role="img" aria-label={title} viewBox={`0 0 ${width} ${height}`} className="w-full">
       {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={left} x2={width-12} y1={y(max*f)} y2={y(max*f)} stroke="#e2e8f0"/><text x={left-5} y={y(max*f)+3} fontSize="10" textAnchor="end" fill="#64748b">{Number((max*f).toFixed(1))}</text></g>)}
       {labels.map((l,i)=><text key={l} x={x(i)} y={bottom+18} textAnchor="middle" fontSize={labels.length>8?9:11} fill="#475569">{l}</text>)}
       {series.map((s,k)=><g key={s.name}>{s.points.map((p,i)=>{
         if(p.value===undefined)return null;
         const v=p.value,prev=s.points[i-1]?.value,bw=step*.76/series.length;
-        return line?<g key={i}>{prev!==undefined&&<line x1={x(i-1)} y1={y(prev)} x2={x(i)} y2={y(v)} stroke={s.color} strokeWidth="2.5"/>}<circle cx={x(i)} cy={y(v)} r="4" fill={s.color}><title>{p.label}: {v.toFixed(2)}</title></circle></g>:<rect key={i} x={x(i)-step*.38+k*bw} y={y(v)} width={Math.max(1,bw-2)} height={Math.max(0,bottom-y(v))} rx="2" fill={s.color}><title>{p.label} · {s.name}: {v.toFixed(2)}</title></rect>;
+        const label=p.label+" · "+s.name+": "+Number(v.toFixed(2));
+        const interactive={tabIndex:0,onMouseEnter:()=>setHover(label),onMouseLeave:()=>setHover(""),onFocus:()=>setHover(label),onBlur:()=>setHover("")};
+        return line?<g key={i} {...interactive}>{prev!==undefined&&<line x1={x(i-1)} y1={y(prev)} x2={x(i)} y2={y(v)} stroke={s.color} strokeWidth="2.5"/>}<circle cx={x(i)} cy={y(v)} r="5" fill={s.color}><title>{label}</title></circle><text x={x(i)} y={Math.max(10,y(v)-8)} fontSize="9" textAnchor="middle" fill={s.color}>{Number(v.toFixed(1))}</text></g>:<g key={i} {...interactive}><rect x={x(i)-step*.38+k*bw} y={y(v)} width={Math.max(1,bw-2)} height={Math.max(2,bottom-y(v))} rx="2" fill={s.color}><title>{label}</title></rect><text x={x(i)-step*.38+k*bw+bw/2} y={Math.max(10,y(v)-4)} textAnchor="middle" fontSize={series.length>2?8:10} fill="#334155">{Number(v.toFixed(1))}</text></g>;
       })}</g>)}
     </svg>}
+    <p aria-live="polite" className="min-h-5 text-xs text-slate-600">{hover||"Hover or focus a value for details"}</p>
     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{series.map(s=><span key={s.name} className="inline-flex items-center gap-1"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{background:s.color}}/>{s.name}</span>)}</div>
     {note&&<p className="text-xs text-slate-600">{note}</p>}
   </section>;
 }
+
+function YieldDonut({ready,good,total}:{ready:boolean;good:number;total:number}){const pct=total?good/total*100:0;return <section className={panel}><h2 className="font-bold">Performance first-pass judgment</h2>{!ready||!total?<p className="text-sm text-slate-500">No confirmed first-pass judgments.</p>:<div className="flex flex-wrap items-center justify-center gap-5"><svg viewBox="0 0 120 120" role="img" aria-label="First-pass GOOD and NG" className="w-36"><circle cx="60" cy="60" r="46" stroke="#ef4444" strokeWidth="16" fill="none"><title>NG: {total-good}</title></circle><circle cx="60" cy="60" r="46" stroke="#10b981" strokeWidth="16" fill="none" pathLength="100" strokeDasharray={pct+' 100'} transform="rotate(-90 60 60)"><title>GOOD: {good}</title></circle><text x="60" y="64" textAnchor="middle" fontSize="19" fontWeight="700" fill="#142e50">{pct.toFixed(1)}%</text></svg><div className="text-sm space-y-2"><p className="text-emerald-700">GOOD · {good}</p><p className="text-red-700">NG · {total-good}</p><p>Total · {total}</p></div></div>}</section>;}

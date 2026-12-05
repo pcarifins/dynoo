@@ -75,3 +75,6 @@
   .capacity-board:fullscreen .capacity-lane-cards{flex:1;min-height:0;grid-template-rows:repeat(2,minmax(0,1fr))}
   .capacity-board:fullscreen .capacity-lane-heading{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+
+/* Live capacity appearance is local per browser; motion is based on confirmed active test. */
+.capacity-board.capacity-light{background:#f1f5f9;color:#142e50}.capacity-light .capacity-grid article,.capacity-light .capacity-daily>div{background:#fff;box-shadow:0 1px 3px #142e5015}.capacity-light small,.capacity-light footer,.capacity-light .capacity-lane-heading{color:#475569}.capacity-light .capacity-timer{color:#1d4ed8}.capacity-light .text-emerald-300{color:#047857}.capacity-light select{background:#fff;color:#142e50}.capacity-light aside span{color:#475569!important}.capacity-status{display:flex;align-items:center;gap:.35em}.capacity-motion{display:inline-flex;width:1.65em;height:1.65em;flex-shrink:0}.capacity-motion svg{width:100%;height:100%}.capacity-rotor{transform-origin:20px 20px;animation:capacity-spin 2s linear infinite}@keyframes capacity-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.capacity-rotor{animation:none}}

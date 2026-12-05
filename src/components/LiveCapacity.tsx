@@ -29,6 +29,8 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
 }){
   const panel=useRef<HTMLElement>(null);
   const [full,setFull]=useState(false);
+  const [light,setLight]=useState(()=>{try{return localStorage.getItem('dynodyn-capacity-theme')==='light';}catch{return false;}});
+  function toggleTheme(){setLight(v=>{try{localStorage.setItem('dynodyn-capacity-theme',v?'dark':'light');}catch{}return !v;});}
   const [group,setGroup]=useState('All');
   const [error,setError]=useState('');
   const server=useServerNow();
@@ -69,11 +71,12 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
   const counts=day && online && dayFeed && !dayFeed.loading && !dayFeed.cached && !dayFeed.pending &&
     !dayFeed.error && !dayFeed.truncated.length
     ?dailyStationCompletions(dayFeed.data.completed,dayFeed.data.attempts,witaRange(day,day)):undefined;
-  return <section ref={panel} className="capacity-board">
+  return <section ref={panel} className={"capacity-board"+(light?" capacity-light":"")}>
     <header><div><h1>DynoDyn | LIVE TESTING CAPACITY</h1></div><div>
       <strong>{now?new Date(now).toLocaleTimeString('en-GB',{timeZone:'Asia/Makassar'}):'—'} WITA</strong>
       <p>{connection} · Last confirmed sync {lastSync?formatFirestoreTimestamp(lastSync):'—'}</p>
       <button onClick={async()=>{try{if(full)await document.exitFullscreen();else await panel.current?.requestFullscreen();}catch{setError('Fullscreen unavailable in this browser.');}}}>{full?'Exit fullscreen':'Fullscreen'}</button>
+      <button type="button" aria-label={light?'Switch to dark mode':'Switch to light mode'} onClick={toggleTheme}>{light?'Dark mode':'Light mode'}</button>
       {onBack && <button onClick={onBack}>Dashboard</button>}{error && <p>{error}</p>}</div></header>
     {scope && day && connection==='Connected · synced' && now!==undefined ? <DailySummary feed={dayFeed??emptyKpiFeed} key={day} scope={scope} day={day} jobs={jobOrders} stations={workstations} now={now}/> : <small>Daily totals unavailable · waiting for synchronized server clock and reporting access</small>}
     <div className="capacity-daily">{[['Active testing',active],['Waiting JO',waiting],['NG / Retest review',reviewCount]].map(([label,n])=><div key={label}><small>{label} (visible scope)</small><strong>{connection==='Connected · synced'?n:'—'}</strong></div>)}</div>
@@ -84,7 +87,7 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
       <h2 className="capacity-lane-heading">{g.label}</h2>
       <div className="capacity-lane-cards">{cards.filter(c=>c.lane===g.key).map(({code,station,status,job,queue,sharedQueue})=><article key={code} aria-label={code} style={{borderTopColor:colors[status]}}>
       <h2>{!full && station && onStation ? <button onClick={()=>onStation(station)}>{code}</button>:code}</h2><p>{station?.name??'Station unconfirmed'}</p>
-      <strong style={{color:colors[status]}}>{status==='Unconfirmed'?'No observed run · unconfirmed':status}</strong>
+      <strong className="capacity-status" style={{color:light?({Available:'#475569',Waiting:'#92400e',Testing:'#1d4ed8','NG / retest':'#be123c',Maintenance:'#92400e',Stale:'#c2410c',Unconfirmed:'#c2410c'} as Record<string,string>)[status]:colors[status]}}>{status==='Unconfirmed'?'No observed run · unconfirmed':status}{status==='Testing'&&job?.activeTest&&<span className="capacity-motion" aria-label="Test running"><svg viewBox="0 0 40 40" aria-hidden="true"><g className="capacity-rotor"><circle cx="20" cy="20" r="13" fill="none" stroke="currentColor" strokeWidth="5" strokeDasharray="7 3"/><circle cx="20" cy="20" r="8" fill="none" stroke="currentColor" strokeWidth="3"/><path d="M20 8V16M20 24V32M8 20H16M24 20H32" stroke="currentColor" strokeWidth="3"/></g></svg></span>}</strong>
       {job && <><h3>{!full && onOrder?<button onClick={()=>onOrder(job)}>{job.joNumber}</button>:job.joNumber}</h3><p>{job.model} · {job.componentName}</p></>}
       {job?.activeTest && <><b className="capacity-timer">{status==='Stale' && 'Estimate · '}{estimate && job.activeTest.startedAt ? Math.max(0,Math.floor((estimate-job.activeTest.startedAt.toMillis())/1000))+' s' : <LiveElapsed since={job.activeTest.startedAt} pending={job.pendingTiming}/>}</b><p>Started {formatFirestoreTimestamp(job.activeTest.startedAt)} WITA</p></>}
       <p className="text-emerald-300">GOOD today · {counts ? counts.get(code)??0 : '—'}</p>
