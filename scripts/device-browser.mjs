@@ -95,6 +95,7 @@ try {
   const queue=page.getByRole('region',{name:'Waiting queue'});
   await queue.getByText('WORKSHOP-UI',{exact:true}).waitFor();
   await queue.getByText('WORKSHOP-UI',{exact:true}).locator('../..').getByRole('button',{name:'Start GLT'}).click();
+  await page.getByRole('heading',{name:'Checking points',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'GLT Workspace'}).click();
   if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'operator.png')});}

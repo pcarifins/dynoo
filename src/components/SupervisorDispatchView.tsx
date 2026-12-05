@@ -60,8 +60,28 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
 
   const reviewOrders=jobOrders.filter(job=>['MRI Review','Retest Review'].includes(job.status));
   const load=(code:string)=>jobOrders.filter(j=>j.status==='In Performance'&&j.assignedStationCode===code).length;
-  const readyOrders = jobOrders.filter((job) => job.status === 'In Performance' && (job.gltStatus === 'GOOD' || job.route === 'Direct Cylinder') &&
-    [job.joNumber, job.model, job.componentName].some((value) => value.toLowerCase().includes(searchQuery.trim().toLowerCase())));
+  const eligible=(job:JobOrder)=>job.status==='In Performance'&&(job.gltStatus==='GOOD'||job.route==='Direct Cylinder');
+  const allReady=jobOrders.filter(eligible);
+  const readyOrders=allReady.filter(job=>[job.joNumber,job.model,job.componentName].some(value=>value.toLowerCase().includes(searchQuery.trim().toLowerCase())));
+  const eligibleStations=(job:JobOrder)=>workstations.filter(station=>station.status!=='Maintenance'&&
+    ['Engine Dynamometer Bays','Power Train & Bench Stations'].includes(station.category)&&
+    (job.route==='Direct Cylinder'?station.code==='TB-CYL':station.compatibleGroups.includes(job.group))&&
+    (!job.compatibilityRequired||(mappingReady&&!!job.productId&&!!mapping[job.productId]?.codes.includes(station.code))));
+  // Projected workload is advisory only. Include the whole queue, not just filtered rows.
+  const projected=new Map(workstations.map(s=>[s.code,load(s.code)]));
+  const endOfQueue=new Map(workstations.map(s=>[s.code,Math.max(0,...allReady.filter(j=>j.assignedStationCode===s.code).map(j=>j.queueOrder||0))]));
+  const suggestions=new Map<string,{station:Workstation;queue:number}>();
+  for(const job of allReady.filter(j=>!j.assignedStationCode&&!j.activeTest).sort((a,b)=>Number(b.priority==='Urgent')-Number(a.priority==='Urgent')||(Date.parse(a.receiveDate)||0)-(Date.parse(b.receiveDate)||0)||a.id.localeCompare(b.id))){
+    const candidates=eligibleStations(job);
+    const override=selections[job.id];
+    const station=candidates.find(s=>s.code===override)??[...candidates].sort((a,b)=>(projected.get(a.code)??0)-(projected.get(b.code)??0)||a.code.localeCompare(b.code))[0];
+    if(!station)continue;
+    const queue=Math.min(999,(endOfQueue.get(station.code)??0)+1);
+    const entered=Number(queues[job.id]);
+    endOfQueue.set(station.code,Math.max(queue,Number.isInteger(entered)&&entered>=1&&entered<=999?entered:0));
+    projected.set(station.code,(projected.get(station.code)??0)+1);
+    suggestions.set(job.id,{station,queue});
+  }
 
   return (
     <div className="space-y-6">
@@ -81,25 +101,23 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
               value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="JO number, model or component" />
           </label>
           <div className="flex items-center gap-2"><button type="button" aria-expanded={showSuggestions} className="flex items-center gap-1 rounded-full border border-blue-200 text-blue-800 px-3 py-1 text-xs font-semibold" onClick={()=>setShowSuggestions(v=>!v)}><Sparkles className="h-4 w-4"/>AI suggestion</button><span className="text-xs text-slate-500">Pre-filled recommendation · SPV confirms</span></div>
-          {showSuggestions&&<div className="rounded-lg bg-blue-50 p-3 text-sm"><b>Dispatch suggestion</b><p>{readyOrders.filter(j=>!j.assignedStationCode&&!j.activeTest).length} unassigned in this view. Compatible non-maintenance rooms ranked by observed assigned JO load; change room or queue before Assign. Rule-based recommendation, not generative AI.</p></div>}
+          {showSuggestions&&<div className="rounded-lg bg-blue-50 p-3 text-sm"><b>Dispatch suggestion</b><p>{readyOrders.filter(j=>!j.assignedStationCode&&!j.activeTest).length} unassigned in this view. Compatible non-maintenance rooms ranked by projected queue load, urgent JO first; change room or queue before Assign. Rule-based recommendation, not generative AI.</p></div>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {!readyOrders.length && <p className="text-sm text-slate-600">No matching job orders are awaiting performance testing.</p>}
           {readyOrders.map((job) => {
             const policy=job.productId&&job.compatibilityRequired?mapping[job.productId]:undefined;
-            const stations = workstations.filter((station) => station.status !== 'Maintenance' &&
-              ['Engine Dynamometer Bays', 'Power Train & Bench Stations'].includes(station.category) &&
-              (job.route==='Direct Cylinder' ? station.code==='TB-CYL' : station.compatibleGroups.includes(job.group)) &&
-              (!job.compatibilityRequired || (mappingReady && !!policy?.codes.includes(station.code))));
-            const recommendation = !job.assignedStationCode&&!job.activeTest ? [...stations].sort((a,b)=>load(a.code)-load(b.code)||a.code.localeCompare(b.code))[0] : undefined;
+            const stations=eligibleStations(job);
+            const suggestion=suggestions.get(job.id);
+            const recommendation=suggestion?.station;
             const choice = selections[job.id] ?? job.assignedStationCode ?? recommendation?.code ?? '';
             const nextQueue=Math.min(999,Math.max(0,...jobOrders.filter(j=>j.id!==job.id&&j.status==='In Performance'&&j.assignedStationCode===choice).map(j=>j.queueOrder||0))+1);
-            const queue=Number(queues[job.id]??(choice===job.assignedStationCode?job.queueOrder||1:nextQueue));
+            const queue=Number(queues[job.id]??(choice===job.assignedStationCode?job.queueOrder||1:choice===suggestion?.station.code?suggestion.queue:nextQueue));
             return (
               <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
                 <div>
                   {onDetail?<button type="button" className="font-semibold underline text-left" onClick={()=>onDetail(job)}>{job.joNumber} · {job.componentName}</button>:<p className="font-semibold">{job.joNumber} · {job.componentName}</p>}
                   <p className="text-slate-600">{job.assignedStation || 'Unassigned'}</p>
-                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO</p>}
+                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO · proposed queue {suggestion?.queue}</p>}
                   {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}
                 </div>
                 <div className="flex items-center gap-2">

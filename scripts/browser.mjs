@@ -265,6 +265,9 @@ try {
 
   await adminPage.getByRole('button', { name: 'JO Pipeline' }).click();
   await adminPage.getByRole('button', { name: orderId, exact: true }).waitFor();
+  const pipelineDownload=adminPage.waitForEvent('download');
+  await adminPage.getByRole('button',{name:/Download CSV/}).click();
+  assert.equal((await pipelineDownload).suggestedFilename(),'DynoDyn-JO-Pipeline.csv');
   await operatorPage.getByRole('row').filter({ hasText: orderId }).getByText('In GLT', { exact: true }).click();
   await operatorPage.getByRole('button', { name: 'Start GLT', exact: true }).click();
   await operatorPage.getByText(/Process elapsed · \d{2}:\d{2}:\d{2}/).waitFor();
@@ -283,6 +286,7 @@ try {
   console.log('PASS server-aligned GLT timer restored after reload and on a second signed-in device');
   const digital = operatorPage.getByRole('dialog');
   await digital.getByText(/template r1 · standard r2/).waitFor();
+  await digital.getByText(/Required checks/).waitFor();
   const fields = digital.getByRole('combobox');
   for (let index = 0; index < await fields.count(); index++) await fields.nth(index).selectOption('GOOD');
   await digital.getByText('Judgment · GOOD').waitFor();
@@ -297,6 +301,7 @@ try {
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
   await stationSelect.locator('option[value="D1"]').waitFor({state:'attached'});
   await stationSelect.selectOption('D1');
+  await adminPage.getByLabel('Queue for '+orderId,{exact:true}).fill('3');
   await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();
   await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();
   const qm=await provision('qaMaster');
