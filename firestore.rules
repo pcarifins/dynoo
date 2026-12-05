@@ -630,6 +630,20 @@ service cloud.firestore {
       allow create: if workflowUser() && canWriteOrder(request.resource.data.joId) && createAttempt(id, request.resource.data, staff());
     }
 
+    // Separate immutable, size-capped evidence. No photo blobs in analytics attempt queries.
+    match /attemptEvidence/{id} {
+      allow get: if activeStaff() && (!stagingDevice() || !testOrder(resource.data.joId)) &&
+        (!testStaff() || (testOrder(resource.data.joId) && uatEnabled()));
+      allow create: if roleIn(['operator']) && canWriteOrder(request.resource.data.joId) &&
+        request.resource.data.keys().hasOnly(['attemptId','joId','operatorUid','image','createdAt']) &&
+        request.resource.data.attemptId == id && request.resource.data.operatorUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time && request.resource.data.image is string &&
+        request.resource.data.image.size() <= 120000 && request.resource.data.image.matches('data:image/jpeg;base64,.*') &&
+        !exists(attemptPath(id)) && getAfter(attemptPath(id)).data.joId == request.resource.data.joId &&
+        getAfter(attemptPath(id)).data.operatorUid == request.auth.uid &&
+        getAfter(attemptPath(id)).data.overallResult == 'NG';
+    }
+
     match /mriRecords/{id} {
       allow read: if activeStaff() && !testStaff() && !stagingDevice();
     }

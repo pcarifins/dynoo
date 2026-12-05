@@ -39,6 +39,7 @@ interface GateSubmission {
   workflowVersion: number;
   stationCode: string;
   notes: string;
+  photoEvidence?: string;
 }
 
 const gltItems = ['fuel', 'water', 'combustion', 'lubrication'] as const;
@@ -258,6 +259,9 @@ export function createWorkflow(db: Firestore, uid: string) {
       const attemptNumber = (order[attemptCount] ?? 0) + 1;
       const failed = overallResult === 'NG';
       const notes = input.notes.trim();
+      if(failed&&digital&&!notes)throw new Error('Add an observation for NG.');
+      const photo=input.photoEvidence;
+      if(photo&&(!failed||photo.length>120000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)))throw new Error('Invalid NG photo evidence.');
       const failures = failed && failedParameters.length === 0 ? ['Operator review'] : failedParameters;
       tx.set(attempt, {
         id: attempt.id, joId: input.joId, joNumber: order.joNumber, testType, attemptNumber,
@@ -269,6 +273,7 @@ export function createWorkflow(db: Firestore, uid: string) {
         templateId: template?.id ?? null, templateVersion: template?.version ?? null,
       });
 
+      if(photo)tx.set(doc(db,'attemptEvidence',attempt.id),{attemptId:attempt.id,joId:input.joId,operatorUid:uid,image:photo,createdAt:serverTimestamp()});
       for (let part = 0; part < digitalParts; part++) {
         tx.set(doc(db, 'sheetChecks', `${attempt.id}--${part}`), { attemptId: attempt.id, part, checkedAt: serverTimestamp() });
       }

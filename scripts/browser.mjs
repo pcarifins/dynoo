@@ -287,10 +287,10 @@ try {
   const digital = operatorPage.getByRole('dialog');
   await digital.getByText(/template r1 · standard r2/).waitFor();
   await digital.getByText(/Required checks/).waitFor();
-  const fields = digital.getByRole('combobox');
-  for (let index = 0; index < await fields.count(); index++) await fields.nth(index).selectOption('GOOD');
+  const fields = digital.getByRole('group').filter({has:digital.getByRole('button',{name:'GOOD',exact:true})});
+  for(let index=0;index<await fields.count();index++)await fields.nth(index).getByRole('button',{name:'GOOD',exact:true}).click();
   await digital.getByText('Judgment · GOOD').waitFor();
-  await digital.getByRole('button', { name: 'Submit checksheet' }).click();
+  await digital.getByRole('button', { name: 'Submit GOOD',exact:true }).click();
   console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
   await adminPage.getByRole('row').filter({ hasText: orderId }).getByText('In Performance', { exact: true }).waitFor();
   await adminPage.getByRole('button', { name: 'Allocation' }).click();

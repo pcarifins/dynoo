@@ -1,3 +1,4 @@
+import {doc,getDocFromServer} from 'firebase/firestore';
 import { getFirebase } from '../services/firebase';
 import { loadCertificateEvidence, verifyCertificateStaff } from '../services/certificate';
 import { useEffect, useRef, useState } from 'react';
@@ -115,10 +116,13 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
                 </div>
               ))}
             </dl>
-            {attempt.notes && <p className="mt-2 text-slate-600">{attempt.notes}</p>}
+            {attempt.notes && <p className="mt-2 whitespace-pre-wrap text-slate-600">{attempt.notes}</p>}
+            {attempt.overallResult==='NG'&&<AttemptPhoto id={attempt.id}/>}
           </details>
         ))}
       </section>
     </div>
   );
 }
+
+function AttemptPhoto({id}:{id:string}){const [image,setImage]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);return <div className="mt-2"><button type="button" className="underline text-xs" disabled={busy} onClick={async()=>{if(image){setImage('');return;}setBusy(true);setMessage('');try{const row=(await getDocFromServer(doc(getFirebase().db,'attemptEvidence',id))).data();if(typeof row?.image==='string'&&row.image.startsWith('data:image/jpeg;base64,'))setImage(row.image);else setMessage('No photo evidence saved.');}catch{setMessage('Photo unavailable or access denied.');}finally{setBusy(false);}}}>{busy?'Loading photo…':image?'Hide evidence':'View NG photo evidence'}</button>{message&&<p className="text-xs">{message}</p>}{image&&<img src={image} alt="NG evidence" className="max-h-72 max-w-full object-contain rounded border mt-2"/>}</div>;}

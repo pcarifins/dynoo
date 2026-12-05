@@ -101,6 +101,11 @@ try {
   if(process.env.DYNODYN_SCREENSHOTS){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.DYNODYN_SCREENSHOTS,'operator.png')});}
   await page.getByRole('region',{name:'Active GLT'}).getByText('WORKSHOP-UI',{exact:true}).waitFor();
   await page.getByRole('region',{name:'Active GLT'}).getByRole('button',{name:'Continue testing'}).click();
+  const run=page.getByRole('dialog');
+  await run.getByText('Loading checksheet…').waitFor({state:'hidden'});
+  const choices=run.getByRole('group').filter({has:run.getByRole('button',{name:'GOOD',exact:true})});
+  for(let i=0;i<await choices.count();i++)await choices.nth(i).getByRole('button',{name:'GOOD',exact:true}).click();
+  const paper=run.getByLabel('Approved paper checksheet completed');if(await paper.count())await paper.check();
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Finish GOOD',exact:true}).click();
   await page.getByRole('dialog').waitFor({state:'hidden'});
