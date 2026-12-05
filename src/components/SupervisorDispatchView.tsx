@@ -45,6 +45,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
 
   async function handleAllocation(job: JobOrder, stationCode: string, queueOrder:number, overrideReason?:string) {
     setError('');
+    if(job.inspectionPurpose==='Independent Retest'&&!job.assignedStationCode&&!window.confirm('Approve Performance-only retest and confirm GLT is not required for this job?'))return;
     if(overrideReason&&!window.confirm('Confirm this workstation can safely test the actual component, fixtures, capacity and approved procedure. Record a JO-specific exception?'))return;
     if(!overrideReason&&job.productId && mapping[job.productId]?.engine &&
       !window.confirm('Confirm the actual dyno capacity, fixture and model capability for this job before assignment.'))return;
@@ -64,7 +65,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
 
   const reviewOrders=jobOrders.filter(job=>['MRI Review','Retest Review'].includes(job.status));
   const load=(code:string)=>jobOrders.filter(j=>j.status==='In Performance'&&j.assignedStationCode===code).length;
-  const eligible=(job:JobOrder)=>job.status==='In Performance'&&(job.gltStatus==='GOOD'||job.route==='Direct Cylinder');
+  const eligible=(job:JobOrder)=>job.status==='In Performance'&&(job.gltStatus==='GOOD'||job.route==='Direct Cylinder'||job.route==='Performance Only');
   const allReady=jobOrders.filter(eligible);
   const readyOrders=allReady.filter(job=>[job.joNumber,job.model,job.componentName].some(value=>value.toLowerCase().includes(searchQuery.trim().toLowerCase())));
   const eligibleStations=(job:JobOrder)=>workstations.filter(station=>station.status!=='Maintenance'&&
@@ -128,6 +129,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
                 <div className="min-w-0 break-words">
                   {onDetail?<button type="button" className="font-semibold underline text-left" onClick={()=>onDetail(job)}>{job.joNumber} · {job.componentName}</button>:<p className="font-semibold">{job.joNumber} · {job.componentName}</p>}
                   <p className="text-slate-600">{job.model} · {job.assignedStation || 'Unassigned'}</p>
+                  {job.inspectionPurpose==='Independent Retest'&&<p className="text-xs text-amber-800 break-words">Independent retest · {job.notes}{job.previousReference?' · Ref '+job.previousReference:''}</p>}
                   {job.allocationOverride&&<p className="text-xs text-amber-800 break-words">Manual exception: {job.allocationOverride.reason} · {job.allocationOverride.approvedBy}</p>}
                   {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO · projected waiting queue {rank}</p>}
                   {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}

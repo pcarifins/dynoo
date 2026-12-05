@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getFirebase } from '../services/firebase';
-import { bucket, calculateKpis, witaDay, witaRange, witaWeeks, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
+import { calculateKpis, witaDay, witaRange, witaWeeks, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
 import { emptyKpiFeed, loadAttemptOrders, subscribeKpiFeeds } from '../services/kpiFeeds';
 import { formatDuration } from '../services/leadTime';
 import type { JobOrder, Workstation } from '../types';
@@ -184,6 +184,7 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
           ['Final GOOD',(v:typeof data)=>v.completed],
           ['NG JO',(v:typeof data)=>v.ngOrders],
           ['Retested JO',(v:typeof data)=>v.retestRate.numerator],
+          ['Independent retest JO',(v:typeof data)=>v.independentRetestOrders],
           ['Average total LT',(v:typeof data)=>formatDuration(v.durations.total.average)],
           ['Performance FPY',(v:typeof data)=>rate(v.firstPass.numerator,v.firstPass.denominator)],
         ] as const).map(([label,fn])=><Row key={label} cells={[label,...weeks.map(w=>reportReady&&!w.future?fn(w.data):'—'),reportReady?fn(data):'—']}/>)}

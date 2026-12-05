@@ -11,7 +11,7 @@ export function GltWorkspace({station, stations, jobs, uid, ready, busy, locked,
   onRun:(job:JobOrder)=>void; onDetail:(job:JobOrder)=>void;
 }){
   const authorized=stations.some(s=>s.code===station.code);
-  const scope=jobs.filter(j=>station.compatibleGroups.includes(j.group)&&j.route!=='Direct Cylinder');
+  const scope=jobs.filter(j=>station.compatibleGroups.includes(j.group)&&j.gltStatus!=='Not Applicable');
   const queue=scope.filter(j=>j.status==='In GLT'&&!j.activeTest).sort((a,b)=>a.queueOrder-b.queueOrder||(Date.parse(a.receiveDate)||0)-(Date.parse(b.receiveDate)||0));
   const active=scope.filter(j=>j.activeTest?.stationCode===station.code&&j.activeTest.testType==='GLT');
   const mri=scope.filter(j=>['MRI Review','Retest Review'].includes(j.status)&&j.gltStatus==='NG');

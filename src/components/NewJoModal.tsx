@@ -9,6 +9,8 @@ import { createJobOrder } from '../services/db';
 
 interface NewJoModalProps {
   direct?: boolean;
+  independentRetest?:boolean;
+  onRegistered?:()=>void;
   receivingStationCode?: string;
   fixedGroup: 'Engine' | 'Power Train';
 
@@ -17,10 +19,11 @@ interface NewJoModalProps {
 }
 
 export const NewJoModal: React.FC<NewJoModalProps> = ({
-  isOpen, fixedGroup, direct=false, receivingStationCode,
+  isOpen, fixedGroup, direct=false, receivingStationCode, independentRetest=false,onRegistered,
   onClose,
 }) => {
   const [assemblyDate,setAssemblyDate]=useState('');
+  const [reason,setReason]=useState('');const [previousReference,setPreviousReference]=useState('');
   const [joNumber, setJoNumber] = useState('');
   const [model,setModel]=useState('');
   const [search,setSearch]=useState('');
@@ -43,7 +46,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
   const checked=!!product&&bindingState?.id===product.id&&!bindingState.error;
   const useManual=core&&(!checked||!bindingState?.published);
-  useEffect(()=>{let alive=true;setBindingState(undefined);if(!isOpen||!productId)return;const {db}=getFirebase();const processes=direct?['Performance'] as const:['GLT','Performance'] as const;Promise.all(processes.map(p=>getDocFromServer(doc(db,'sheetBindings',bindingId(productId,p))))).then(snapshots=>{if(alive)setBindingState({id:productId,published:snapshots.every((s,i)=>s.data()?.sheetId&&s.data()?.productId===productId&&s.data()?.process===processes[i])});},cause=>{if(alive)setBindingState({id:productId,published:false,error:String(cause.message??cause)});});return()=>{alive=false;};},[isOpen,productId,direct]);
+  useEffect(()=>{let alive=true;setBindingState(undefined);if(!isOpen||!productId)return;const {db}=getFirebase();const processes=direct||independentRetest?['Performance'] as const:['GLT','Performance'] as const;Promise.all(processes.map(p=>getDocFromServer(doc(db,'sheetBindings',bindingId(productId,p))))).then(snapshots=>{if(alive)setBindingState({id:productId,published:snapshots.every((s,i)=>s.data()?.sheetId&&s.data()?.productId===productId&&s.data()?.process===processes[i])});},cause=>{if(alive)setBindingState({id:productId,published:false,error:String(cause.message??cause)});});return()=>{alive=false;};},[isOpen,productId,direct,independentRetest]);
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
@@ -85,6 +88,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       await createJobOrder({
         joNumber: joNumber.trim(),
         expectedManual: useManual,
+        independentRetest,notes:independentRetest?reason.trim():undefined,previousReference:independentRetest?previousReference.trim():undefined,
         receivingStationCode,
         productId: product.id,
         assemblyDate,
@@ -98,7 +102,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
 
       setJoNumber('');
       setSerialNumber('');setAssembler('');
-      onClose();
+      onRegistered?.();onClose();
     } catch (err: any) {
       console.error('Error in JO registration:', err);
       setErrorMsg(err.message || String(err));
@@ -119,7 +123,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-white">
-                Receive Job Order
+                {independentRetest?'Receive Retest':'Receive Job Order'}
               </h2>
 
             </div>
@@ -161,7 +165,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
 
             </div>
 
-            <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{direct?'Cylinder · Direct Performance':fixedGroup==='Engine'?'Engine · GLT-E':'PT-PPM · GLT-PT'}</p></div>
+            <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{independentRetest?family+' · GLT N/A':direct?'Cylinder · Direct Performance':fixedGroup==='Engine'?'Engine · GLT-E':'PT-PPM · GLT-PT'}</p></div>
           </div>
           <div className="rounded-lg border border-slate-200 p-3 space-y-3">
             <label className="block text-xs font-bold">Search component / model
@@ -173,7 +177,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               {!assemblers.length&&<span className="text-xs text-slate-500">No active {family} assembler registered.</span>}
             </label>
             <label className="block text-sm">Actual assembly date (WITA)
-              <input type="date" required value={assemblyDate} onChange={e=>setAssemblyDate(e.target.value)} className="block w-full rounded border p-2"/>
+              <input type="date" required={!independentRetest} value={assemblyDate} onChange={e=>setAssemblyDate(e.target.value)} className="block w-full rounded border p-2"/>
             </label></div>
             <label className="block text-sm">Unit Model
               <select aria-label="Unit Model" className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>
@@ -192,6 +196,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             {product&&checked&&useManual&&<span className="inline-flex rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">Paper checksheet</span>}
           </div>
 
+          {independentRetest&&<div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Retest reason *<textarea required rows={2} maxLength={4000} className="block w-full rounded border p-2" value={reason} onChange={e=>setReason(e.target.value)}/></label><label className="block text-sm">Previous JO / reference<input className="block w-full rounded border p-2" maxLength={160} value={previousReference} onChange={e=>setPreviousReference(e.target.value)}/></label></div>}
           {/* Serial Number & Delivery Priority */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -252,7 +257,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !ready || !product || !checked || (!core&&!bindingState?.published)}
+              disabled={isSubmitting || !ready || !product || !checked || (!core&&!bindingState?.published)||(independentRetest&&!reason.trim())}
               className="px-5 py-2 text-xs font-bold bg-[#0F2744] hover:bg-slate-800 text-amber-400 rounded-lg transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
             >
               {isSubmitting ? (
@@ -261,7 +266,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
                   <span>Registering JO...</span>
                 </>
               ) : (
-                <span>Register Job Order</span>
+                <span>{independentRetest?'Register Retest':'Register Job Order'}</span>
               )}
             </button>
           </div>

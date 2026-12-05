@@ -59,7 +59,10 @@ export interface JobOrder {
   assembler: string;
   status: JobOrderStatus;
   gltStatus: GateResult | 'Not Applicable';
-  route?: 'Direct Cylinder';
+  route?: 'Direct Cylinder' | 'Performance Only';
+  inspectionPurpose?: 'Independent Retest';
+  retestReceivingStation?: string;
+  previousReference?: string;
   compatibilityRequired?: true;
   componentModel?: string;
   performanceStatus: GateResult | 'Waiting' | 'Ongoing';

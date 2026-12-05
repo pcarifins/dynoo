@@ -326,6 +326,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const [lastSync,setLastSync]=useState(0);
   const [stationHub, setStationHub] = useState(false);
   const [newJo, setNewJo] = useState(false);
+  const [receiveRetest,setReceiveRetest]=useState(false);
   const [gltOrder, setGltOrder] = useState<JobOrder | null>(null);
   const [perfOrder, setPerfOrder] = useState<JobOrder | null>(null);
   const [historyOrder, setHistoryOrder] = useState<JobOrder | null>(null);
@@ -379,7 +380,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
     ?? INITIAL_WORKSTATIONS[profile.role === 'qaMaster' ? 1 : 0];
   const receiveGroup=canOperate && availableStations.some(s=>s.code===currentStation.code) ? receivingGroup([currentStation.code]) : undefined;
   const performanceOperator=canOperate && (!receiveGroup || currentStation.code==='TB-CYL');
-  const operatorJobs=performanceOperator ? jobOrders.filter(job=>(job.gltStatus==='GOOD'||job.route==='Direct Cylinder') && job.assignedStationCode===currentStation.code &&
+  const operatorJobs=performanceOperator ? jobOrders.filter(job=>(job.gltStatus==='GOOD'||job.route==='Direct Cylinder'||job.route==='Performance Only') && job.assignedStationCode===currentStation.code &&
     workstations.some(station=>station.code===job.assignedStationCode && (job.route==='Direct Cylinder' || station.compatibleGroups.includes(job.group)))) : jobOrders;
 
   const feedValues = Object.values(feeds);
@@ -447,7 +448,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
     const station = availableStations.find((entry) => (!canOperate||entry.code===currentStation.code) && entry.status !== 'Maintenance' &&
       (kind === 'glt'
         ? entry.category === 'GLT Inspection Gates' && entry.compatibleGroups.includes(job.group)
-        : (job.gltStatus==='GOOD'||job.route==='Direct Cylinder') && (job.route==='Direct Cylinder' || entry.compatibleGroups.includes(job.group)) && entry.code === job.assignedStationCode));
+        : (job.gltStatus==='GOOD'||job.route==='Direct Cylinder'||job.route==='Performance Only') && (job.route==='Direct Cylinder' || entry.compatibleGroups.includes(job.group)) && entry.code === job.assignedStationCode));
     if (!canOperate) { setHistoryOrder(job); return; }
     if (!station) {
       setActionError('Use an authorized testing station. Performance job orders also require a supervisor assignment.');
@@ -475,7 +476,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
     if (!canOperate || !performanceOperator || starting || !synced || !online || pending || currentStation.status==='Maintenance' ||
       !availableStations.some(station=>station.code===currentStation.code) ||
       job.assignedStationCode!==currentStation.code || job.status!=='In Performance' ||
-      (job.route==='Direct Cylinder'?currentStation.code!=='TB-CYL':job.gltStatus!=='GOOD'||!currentStation.compatibleGroups.includes(job.group)) ||
+      (job.route==='Direct Cylinder'?currentStation.code!=='TB-CYL':(job.gltStatus!=='GOOD'&&job.route!=='Performance Only')||!currentStation.compatibleGroups.includes(job.group)) ||
       (job.activeTest && (job.activeTest.operatorUid!==uid || job.activeTest.stationCode!==currentStation.code || job.activeTest.testType!=='Performance'))) return;
     setStarting(true);setActionError('');
     try {
@@ -528,7 +529,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
         {canOperate && performanceOperator && (view==='station'||(view==='performance'&&!perfOrder)) && <PerformanceWorkspace
           station={currentStation} stations={availableStations} jobs={operatorJobs} uid={uid}
           ready={synced&&online&&!pending} busy={starting} locked={!!ownActiveStation}
-          onStation={selectStation} onReceive={receiveGroup?openReceiving:undefined} onRun={runPerformance} onDetail={setHistoryOrder}/>}
+          onStation={selectStation} onReceive={receiveGroup?openReceiving:undefined} onReceiveRetest={()=>{setActionError('');setReceiveRetest(true);}} onRun={runPerformance} onDetail={setHistoryOrder}/>}
         {view === 'pipeline' && <JoPipelineView allowLookup={!performanceOperator} scope={scope} jobOrders={operatorJobs} onOpenNewJo={receiveGroup ? openReceiving : undefined}
           onSelectHistory={setHistoryOrder} onExecuteGlt={(job) => openGate(job, 'glt')}
           onExecutePerf={(job) => openGate(job, 'performance')} />}
@@ -555,6 +556,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
         current={jobsById.get(perfOrder.id)} station={perfOrder.assignedStationCode ?? currentStation.code}
         uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
       {receiveGroup && <NewJoModal key={currentStation.code} fixedGroup={receiveGroup} receivingStationCode={currentStation.code} direct={currentStation.code==='TB-CYL'} isOpen={newJo} onClose={() => setNewJo(false)} />}
+      {performanceOperator&&receiveRetest&&<NewJoModal key={'retest-'+currentStation.code} fixedGroup={['D1','D2','D3'].includes(currentStation.code)?'Engine':'Power Train'} receivingStationCode={currentStation.code} direct={currentStation.code==='TB-CYL'} independentRetest isOpen onClose={()=>setReceiveRetest(false)} onRegistered={()=>setActionMessage('Retest received · awaiting SPV allocation')}/>}
       </fieldset>
       {historyOrder && <OrderHistory role={profile.role} key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>

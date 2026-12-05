@@ -190,12 +190,12 @@ service cloud.firestore {
           get(/databases/$(database)/documents/catalogProducts/$(order.productId)).data, code));
     }
     function performanceReady(order) {
-      return order.gltStatus == 'GOOD' || directCylinder(order);
+      return order.gltStatus == 'GOOD' || directCylinder(order) || (order.get('route','') == 'Performance Only' && order.gltStatus == 'Not Applicable' && order.get('inspectionPurpose','') == 'Independent Retest');
     }
     function validBoundProduct(data, id, family, direct) {
       let product = get(/databases/$(database)/documents/catalogProducts/$(id)).data;
       return matchesProduct(data, product) && product.compGroup == family &&
-        data.compatibilityRequired == true && (!direct || standardCylinder(product.component) || explicitCylinderApproval(id)) &&
+        data.compatibilityRequired == true && (!direct || family != 'Cylinder' || data.get('inspectionPurpose','') == 'Independent Retest' || standardCylinder(product.component) || explicitCylinderApproval(id)) &&
         data.componentModel == product.get('modelName', data.componentName) &&
         (data.get('inspectionMode','') == 'manual' ||
           ((direct || publishedBinding(id, 'GLT')) && publishedBinding(id, 'Performance')));
@@ -212,31 +212,38 @@ service cloud.firestore {
       let productId = data.get('productId', null);
       let direct = directCylinder(data);
       let manual = data.get('inspectionMode','') == 'manual';
+      let independent = data.get('inspectionPurpose','') == 'Independent Retest';
+      let receiver = data.get('retestReceivingStation','');
       let family = direct ? 'Cylinder' : data.group == 'Engine' ? 'Engine' : 'PT-PPM';
       return workflowUser() && allowedRole(profile, ['operator']) &&
-        ((direct && 'TB-CYL' in profile.stationCodes && data.group == 'Power Train') ||
-         (!direct && !('route' in data) && (('GLT-E' in profile.stationCodes && data.group == 'Engine') ||
-          ('GLT-PT' in profile.stationCodes && data.group == 'Power Train')))) &&
+        (independent ? !testOrder(id) && productId != null && receiver in profile.stationCodes && text(data.notes,1,4000) && text(data.previousReference,0,160) &&
+          ((direct && receiver == 'TB-CYL' && data.group == 'Power Train') ||
+           (data.get('route','') == 'Performance Only' && data.gltStatus == 'Not Applicable' &&
+             (data.group == 'Engine' ? receiver in ['D1','D2','D3'] : receiver in ['TB1','TB2','TB3','MB']))) :
+          !('inspectionPurpose' in data) && !('retestReceivingStation' in data) && !('previousReference' in data) &&
+          ((direct && 'TB-CYL' in profile.stationCodes && data.group == 'Power Train') ||
+           (!direct && !('route' in data) && (('GLT-E' in profile.stationCodes && data.group == 'Engine') ||
+            ('GLT-PT' in profile.stationCodes && data.group == 'Power Train'))))) &&
         (manual ? coreTrial() && !testOrder(id) : !('inspectionMode' in data) &&
           (!coreTrial() || productId != null || testOrder(id))) &&
         (!direct || productId != null) &&
         (productId == null ? !digitalRequired() && !('compatibilityRequired' in data) &&
           !('componentModel' in data) && request.auth.token.aud != 'dynodyn-staging' :
           text(productId, 1, 120) && (!productId.matches('^test-.*') || manualOrder(data.joNumber)) &&
-          validBoundProduct(data, productId, family, direct)) &&
+          validBoundProduct(data, productId, family, direct || independent)) &&
         (!('assemblyDate' in data) || (data.assemblyDate is timestamp && data.assemblyDate <= request.time)) &&
         data.keys().hasOnly([
           'id', 'joNumber', 'group', 'componentName', 'model', 'serialNumber', 'customer', 'assembler',
           'notes', 'status', 'gltStatus', 'performanceStatus', 'assignedStation', 'assignedStationCode',
           'queueOrder', 'priority', 'createdBy', 'workflowVersion', 'gltAttempts', 'performanceAttempts',
-          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId', 'inspectionMode', 'route', 'compatibilityRequired', 'componentModel', 'assemblyDate'
+          'lastAttemptId', 'openMriId', 'receiveDate', 'createdAt', 'updatedAt', 'productId', 'inspectionMode', 'route', 'compatibilityRequired', 'componentModel', 'assemblyDate', 'inspectionPurpose', 'retestReceivingStation', 'previousReference'
         ]) &&
         id.matches('^[A-Z0-9][A-Z0-9_-]{0,63}$') && data.id == id && data.joNumber == id &&
         data.group in ['Engine', 'Power Train'] &&
         text(data.componentName, 1, 120) && text(data.model, 1, 120) && text(data.serialNumber, data.get('inspectionMode','') == 'manual' ? 0 : 1, 120) &&
         text(data.customer, 0, 160) && text(data.assembler, 0, 160) && text(data.notes, 0, 4000) &&
         data.performanceStatus == 'Waiting' &&
-        (direct ? data.status == 'In Performance' && data.assignedStationCode == 'TB-CYL' &&
+        (independent ? data.status == 'In Performance' && data.gltStatus == 'Not Applicable' && data.assignedStationCode == null && data.assignedStation == null : direct ? data.status == 'In Performance' && data.assignedStationCode == 'TB-CYL' &&
           validStation('TB-CYL',data.assignedStation,'Engine',['Engine Dynamometer Bays','Power Train & Bench Stations']) :
           data.status == 'In GLT' && data.gltStatus == 'Pending' && data.assignedStation == null && data.assignedStationCode == null) && data.queueOrder == 99 &&
         data.priority in ['Normal', 'Urgent'] && data.createdBy == request.auth.uid &&

@@ -123,9 +123,11 @@ export function calculateKpis(input: {
   const attempts = sequences.filter((values) => values.length === 1).map(([value]) => value);
   const glt = attempts.filter((a) => a.testType === 'GLT' && a.attemptNumber === 1);
   const judgedGlt = glt.filter((a) => ['GOOD', 'NG'].includes(a.overallResult));
-  const firstPerformance = attempts.filter((a) => a.testType === 'Performance' && a.attemptNumber === 1 &&
+  const initialPerformance = attempts.filter((a) => a.testType === 'Performance' && a.attemptNumber === 1 &&
     ['GOOD', 'NG'].includes(a.overallResult));
-  const retests = attempts.filter((a) => !!a.retest || a.attemptNumber > 1);
+  const firstPerformance=initialPerformance.filter(a=>allJobs.get(a.joId)?.inspectionPurpose!=='Independent Retest');
+  const internalAttempts=attempts.filter(a=>allJobs.get(a.joId)?.inspectionPurpose!=='Independent Retest');
+  const retests = internalAttempts.filter((a) => !!a.retest || a.attemptNumber > 1);
   const rows = new Map<string, { period: string; series: string; received: number; completed: number; attempts: number; ng: number; leadMs: number; leadN: number; processMs: number; processN: number }>();
   function add(at: unknown, key: string, count: 'received' | 'completed' | 'attempts' | 'ng', duration?: number) {
     const time = clock(at);
@@ -180,6 +182,7 @@ export function calculateKpis(input: {
   return {
     gltCompleted: new Set(attempts.filter((a) => a.testType === 'GLT' && a.overallResult === 'GOOD').map((a) => a.joId)).size,
     received: received.length, completed: completed.length, active: active.length,
+    independentRetestOrders:new Set(attempts.filter(a=>allJobs.get(a.joId)?.inspectionPurpose==='Independent Retest').map(a=>a.joId)).size,
     ngOrders: new Set(attempts.filter((a) => a.overallResult === 'NG').map((a) => a.joId)).size,
     awaitingRetest: active.filter((j) => ['Retest Review', 'MRI Review'].includes(j.status)).length,
     unassignedPerformance: active.filter((j) => j.status === 'In Performance' && !j.assignedStationCode).length,
@@ -190,13 +193,13 @@ export function calculateKpis(input: {
     undatedCompletedReceipts: received.filter((j) => j.status === 'Done' && clock(j.finalGoodAt) === undefined).length,
     firstGltPass: { numerator: judgedGlt.filter((a) => a.overallResult === 'GOOD').length, denominator: judgedGlt.length },
     firstPass: { numerator: firstPerformance.filter((a) => a.overallResult === 'GOOD').length, denominator: firstPerformance.length },
-    retestRate: { numerator: new Set(retests.map((a) => a.joId)).size, denominator: new Set(attempts.map((a) => a.joId)).size },
+    retestRate: { numerator: new Set(retests.map((a) => a.joId)).size, denominator: new Set(internalAttempts.map((a) => a.joId)).size },
     durations: {
       aging: summary(active.map(age)),
-      gltWait: summary(received.filter(j=>j.route!=='Direct Cylinder').map((j) => length(j.receivedAt, j.firstGltStartedAt))),
+      gltWait: summary(received.filter(j=>j.gltStatus!=='Not Applicable').map((j) => length(j.receivedAt, j.firstGltStartedAt))),
       gltRun: summary(glt.map((a) => length(a.startedAt, a.finishedAt))),
-      performanceWait: summary(firstPerformance.map((a) => length(allJobs.get(a.joId)?.route==='Direct Cylinder'?allJobs.get(a.joId)?.receivedAt:allJobs.get(a.joId)?.gltGoodAt, a.startedAt))),
-      performanceRun: summary(firstPerformance.map((a) => length(a.startedAt, a.finishedAt))),
+      performanceWait: summary(initialPerformance.map((a) => length(allJobs.get(a.joId)?.gltStatus==='Not Applicable'?allJobs.get(a.joId)?.receivedAt:allJobs.get(a.joId)?.gltGoodAt, a.startedAt))),
+      performanceRun: summary(initialPerformance.map((a) => length(a.startedAt, a.finishedAt))),
       retestWait: summary(retests.map((a) => length(a.retest?.previousFinishedAt, a.startedAt))),
       retestRun: summary(retests.map((a) => length(a.startedAt, a.finishedAt))),
       total: summary(completed.map((j) => length(j.receivedAt, j.finalGoodAt))),

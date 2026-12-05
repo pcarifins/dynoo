@@ -20,6 +20,8 @@ export function readStaffProfile(data?: DocumentData): StaffProfile | null {
 
 interface NewOrder {
   expectedManual?: boolean;
+  independentRetest?: boolean;
+  previousReference?: string;
   receivingStationCode?: string;
   productId?: string;
   assemblyDate?: string;
@@ -105,7 +107,11 @@ export function createWorkflow(db: Firestore, uid: string) {
     await runTransaction(db, async (tx) => {
       const receiver = await authorized(tx, ['operator']);
       const receiverStation=input.receivingStationCode ?? (receiver.stationCodes.length===1?receiver.stationCodes[0]:'');
-      if (!receiver.stationCodes.includes(receiverStation) || receivingGroup([receiverStation]) !== input.group) {
+      const independent=input.independentRetest===true;
+      const direct=receiverStation==='TB-CYL';
+      const validRetestStation=direct?input.group==='Power Train':input.group==='Engine'?['D1','D2','D3'].includes(receiverStation):['TB1','TB2','TB3','MB'].includes(receiverStation);
+      if(independent&&(!input.productId||!validRetestStation||!input.notes?.trim()||input.notes.trim().length>4000||(input.previousReference?.trim().length??0)>160||id.startsWith('UAT-')))throw Error('Independent retest requires a product, performance station and reason.');
+      if (!receiver.stationCodes.includes(receiverStation) || (independent?!validRetestStation:receivingGroup([receiverStation]) !== input.group)) {
         throw new Error('Receive JO at the GLT station for this component group.');
       }
       const ref = orderRef(id);
@@ -116,7 +122,6 @@ export function createWorkflow(db: Firestore, uid: string) {
         throw new Error('The trial configuration changed. Reopen JO receiving.');
       }
       if (!manual && !input.serialNumber.trim()) throw new Error('Serial number required.');
-      const direct=receiverStation==='TB-CYL';
       const governed=!!input.productId;
       const assembly = input.assemblyDate ? new Date(input.assemblyDate+'T00:00:00+08:00') : undefined;
       if(assembly && (!Number.isFinite(assembly.getTime()) || new Date(assembly.getTime()+28800000).toISOString().slice(0,10)!==input.assemblyDate || assembly.getTime()>Date.now())) {
@@ -132,11 +137,11 @@ export function createWorkflow(db: Firestore, uid: string) {
         const family=direct?'Cylinder':input.group==='Engine'?'Engine':'PT-PPM';
         if(product.compGroup!==family)throw new Error('Product is outside this receiving station route.');
         if(governed){
-          if(direct)await requireRoom(tx,input.productId,'TB-CYL',product);
+          if(direct&&!independent)await requireRoom(tx,input.productId,'TB-CYL',product);
           componentModel=product.modelName ?? product.component;
-          if(direct)assignedStation=(await stationFor(tx,'TB-CYL','Engine','Performance')).name;
+          if(direct&&!independent)assignedStation=(await stationFor(tx,'TB-CYL','Engine','Performance')).name;
         }
-        if(!manual) for (const process of (direct?['Performance'] as const:['GLT','Performance'] as const)) {
+        if(!manual) for (const process of (direct||independent?['Performance'] as const:['GLT','Performance'] as const)) {
           const binding = (await tx.get(doc(db, 'sheetBindings', bindingId(input.productId, process)))).data();
           if (!binding?.sheetId || binding.productId !== input.productId || binding.process !== process) {
             throw new Error(`Quality Engineering must publish the ${process} checksheet for this product before JO receiving.`);
@@ -148,13 +153,14 @@ export function createWorkflow(db: Firestore, uid: string) {
         ...(input.productId ? { productId: input.productId } : {}),
         ...(governed ? {compatibilityRequired:true,componentModel} : {}),
         ...(assembly ? {assemblyDate:assembly} : {}),
-        ...(direct ? {route:'Direct Cylinder'} : {}),
+        ...(direct ? {route:'Direct Cylinder'} : independent?{route:'Performance Only'}:{}),
+        ...(independent?{inspectionPurpose:'Independent Retest',retestReceivingStation:receiverStation,previousReference:input.previousReference?.trim()??''}:{}),
         id, joNumber: id, group: input.group,
         componentName: input.componentName.trim(), model: input.model.trim(),
         serialNumber: input.serialNumber.trim(), customer: input.customer?.trim() ?? '',
         assembler: input.assembler?.trim() ?? '', notes: input.notes?.trim() ?? '',
-        status: direct?'In Performance':'In GLT', gltStatus: direct?'Not Applicable':'Pending', performanceStatus: 'Waiting',
-        assignedStation, assignedStationCode: direct?'TB-CYL':null, queueOrder: 99,
+        status: direct||independent?'In Performance':'In GLT', gltStatus: direct||independent?'Not Applicable':'Pending', performanceStatus: 'Waiting',
+        assignedStation, assignedStationCode: direct&&!independent?'TB-CYL':null, queueOrder: 99,
         priority: input.priority, createdBy: uid, workflowVersion: 0,
         gltAttempts: 0, performanceAttempts: 0, lastAttemptId: null, openMriId: null,
         receiveDate: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
@@ -240,7 +246,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (order.activeTest) throw new Error('Testing has already started.');
       if (!staff.stationCodes.includes(input.stationCode)) throw new Error('You are not assigned to this workstation.');
       const station = await stationFor(tx, input.stationCode, order.route==='Direct Cylinder'?'Engine':order.group, input.testType);
-      if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder') || order.assignedStationCode !== station.code)) {
+      if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder' && order.route!=='Performance Only') || order.assignedStationCode !== station.code)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }
       if (!glt && order.compatibilityRequired && !(order.allocationOverride?.stationCode===input.stationCode && order.route!=='Direct Cylinder' && input.stationCode!=='TB-CYL')) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
@@ -276,7 +282,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       const glt = testType === 'GLT';
       const order = await currentOrder(tx, input.joId, input.workflowVersion, glt ? 'In GLT' : 'In Performance');
       const station = await stationFor(tx, input.stationCode, order.route==='Direct Cylinder'?'Engine':order.group, testType);
-      if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder') || order.assignedStationCode !== input.stationCode)) {
+      if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder' && order.route!=='Performance Only') || order.assignedStationCode !== input.stationCode)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }
       const active = order.activeTest;

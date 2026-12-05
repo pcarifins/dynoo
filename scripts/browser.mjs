@@ -255,7 +255,7 @@ try {
   await operatorPage.getByRole('button', { name: 'JO Pipeline' }).click();
   const openOrder = operatorPage.getByRole('button', { name: /receive|new/i }).first();
   await openOrder.click();
-  await operatorPage.getByRole('heading', { name: /Receive New Job Order/ }).waitFor();
+  await operatorPage.getByRole('heading', { name: 'Receive Job Order' }).waitFor();
   await operatorPage.getByLabel('Unit Model',{exact:true}).selectOption('HD785-7');
   await operatorPage.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
   await operatorPage.getByPlaceholder(/241000/).fill(orderId);
@@ -306,7 +306,7 @@ try {
   await stationSelect.selectOption('D1');
   await adminPage.getByLabel('Queue for '+orderId,{exact:true}).waitFor();
   const assign=stationSelect.locator('..').getByRole('button',{name:'Assign',exact:true});if(await assign.isEnabled())await assign.click();
-  await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();
+  await adminPage.getByText('HD785-7 · Dyno 1', { exact: true }).waitFor();
   const qm=await provision('qaMaster');
   const {page:qmPage}=await pageAt(browserOrigin);
   await login(qmPage,qm.email);
@@ -423,6 +423,7 @@ try {
   await workbench.waitFor();
   assert.equal(await dynoPage.getByRole('navigation',{name:'Workspace'}).getByRole('button').count(),2);
   assert.equal(await workbench.getByRole('button',{name:'Receive JO',exact:true}).count(),0);
+  await workbench.getByRole('button',{name:'+ Receive Retest',exact:true}).waitFor();
   const assigned=workbench.getByRole('region',{name:'Assigned queue'});
   await assigned.getByText(orderId,{exact:true}).waitFor();
   await assigned.getByText(orderId,{exact:true}).locator('../..').getByRole('button',{name:'Start Testing',exact:true}).click();
