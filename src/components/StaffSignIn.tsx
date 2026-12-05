@@ -1,3 +1,4 @@
+import {ThemeToggle} from './Theme';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { initializeAuth, inMemoryPersistence, updateCurrentUser, connectAuthEmulator, browserLocalPersistence, signInAnonymously, browserSessionPersistence, setPersistence, signInWithEmailAndPassword, sendPasswordResetEmail, type Auth } from 'firebase/auth';
@@ -10,7 +11,7 @@ export function AccessPage({ children, hub }: { children: ReactNode; hub?: React
   return (
     <main className="min-h-screen grid place-items-center bg-slate-50 p-4 text-slate-900">
       <section className={hub?"w-full max-w-6xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm space-y-5":"w-full max-w-md rounded-xl border border-slate-200 bg-white p-7 shadow-sm space-y-4"}>
-        <div className="border-b border-slate-200 pb-4"><p className="text-xs font-bold tracking-widest text-slate-500 uppercase">QA · Workshop control</p><h1 className="text-3xl font-extrabold text-slate-900">DynoDyn <span className="text-slate-500">V2.1</span></h1><p className="text-sm text-slate-600">Quality inspection and testing workspace</p></div>
+        <div className="border-b border-slate-200 pb-4"><div className="flex justify-end"><ThemeToggle/></div><p className="text-xs font-bold tracking-widest text-slate-500 uppercase">QA · Workshop control</p><h1 className="text-3xl font-extrabold text-slate-900">DynoDyn <span className="text-slate-500">V2.1</span></h1><p className="text-sm text-slate-600">Quality inspection and testing workspace</p></div>
         {hub?<div className="grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-6 items-start">{hub}<div className="rounded-xl border border-slate-200 p-4 space-y-4">{children}</div></div>:children}
       </section>
     </main>

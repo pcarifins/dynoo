@@ -250,6 +250,17 @@ try {
   const { page: operatorPage, context: operatorContext } = await pageAt(browserOrigin);
   await login(operatorPage, operator.email);
   await operatorPage.getByText('Connected · synced', { exact: true }).waitFor();
+  const toggle=operatorPage.getByRole('button',{name:'Switch to Carbon Black',exact:true});
+  await toggle.click();
+  await operatorPage.locator('[data-dynodyn-theme="carbon"]').waitFor();
+  assert.equal(await operatorPage.locator('[data-dynodyn-theme="carbon"]').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(8, 11, 13)');
+  await operatorPage.reload();
+  await operatorPage.getByText('Connected · synced',{exact:true}).waitFor();
+  await operatorPage.locator('[data-dynodyn-theme="carbon"]').waitFor();
+  await operatorPage.getByRole('button',{name:'Switch to Classic Navy',exact:true}).click();
+  await operatorPage.locator('[data-dynodyn-theme="classic"]').waitFor();
+  console.log('PASS optional Carbon Black theme persists locally and restores Classic Navy');
+
   assert.equal(await operatorPage.getByRole('button', { name: 'Initialize master data' }).count(), 0);
 
   await operatorPage.getByRole('button', { name: 'JO Pipeline' }).click();
