@@ -108,6 +108,9 @@ try {
   const { page: out } = await pageAt(browserOrigin);
   const hub=out.getByRole('region',{name:'Quality Gate Hub'});
   await hub.waitFor();
+  assert.equal(await out.getByRole('heading',{name:'DynoDyn',exact:true}).count(),1);
+  assert.equal(await out.title(),'DynoDyn');
+  assert.equal(await out.getByText('V2.1',{exact:true}).count(),0);
   assert.equal(await hub.getByRole('button').count(),12);
   const cylinder=hub.getByRole('region',{name:'Engine Test Stations'}).getByRole('button',{name:'Select TB-CYL',exact:true});
   await cylinder.click();
@@ -250,6 +253,8 @@ try {
   const { page: operatorPage, context: operatorContext } = await pageAt(browserOrigin);
   await login(operatorPage, operator.email);
   await operatorPage.getByText('Connected · synced', { exact: true }).waitFor();
+  assert.equal(await operatorPage.locator('header').getByText('DynoDyn',{exact:true}).count(),1);
+  assert.equal(await operatorPage.getByText('V2.1',{exact:true}).count(),0);
   const toggle=operatorPage.getByRole('button',{name:'Switch to Carbon Black',exact:true});
   await toggle.click();
   await operatorPage.locator('[data-dynodyn-theme="carbon"]').waitFor();
