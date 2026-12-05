@@ -261,11 +261,19 @@ service cloud.firestore {
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
     }
 
+    function validIndependentApproval(before,after,profile) {
+      let review = after.get('independentRetestApproval',null);
+      return before.get('inspectionPurpose','') == 'Independent Retest' && before.get('assignedStationCode',null) == null ?
+        review != null && review.keys().hasOnly(['approvedByUid','approvedBy','approvedAt','stationCode']) &&
+        review.approvedByUid == request.auth.uid && review.approvedBy == profile.displayName && review.approvedAt == request.time && review.stationCode == after.assignedStationCode :
+        review == before.get('independentRetestApproval',null);
+    }
     function manualDispatch(before,after,profile) {
       let exception = after.get('allocationOverride',null);
       return before.status == 'In Performance' && performanceReady(before) &&
         before.get('activeTest',null) == null &&
-        only(['assignedStation','assignedStationCode','queueOrder','workflowVersion','updatedAt','allocationOverride']) &&
+        only(['assignedStation','assignedStationCode','queueOrder','workflowVersion','updatedAt','allocationOverride','independentRetestApproval']) &&
+        validIndependentApproval(before,after,profile) &&
         after.queueOrder is int && after.queueOrder >= 1 && after.queueOrder <= 999 &&
         validStation(after.assignedStationCode,after.assignedStation,directCylinder(before)?'Engine':before.group,
           ['Engine Dynamometer Bays','Power Train & Bench Stations']) &&
@@ -308,6 +316,7 @@ service cloud.firestore {
         ((glt && before.status == 'In GLT' && before.gltStatus == 'Pending' &&
           validStation(run.stationCode, station(run.stationCode).name, before.group, ['GLT Inspection Gates'])) ||
          (run.testType == 'Performance' && before.status == 'In Performance' && performanceReady(before) &&
+          (before.get('inspectionPurpose','') != 'Independent Retest' || before.get('independentRetestApproval',null) != null) &&
           before.performanceStatus in ['Waiting', 'Ongoing'] && before.assignedStationCode == run.stationCode &&
           compatibleRun(before,run.stationCode) &&
           validStation(run.stationCode, before.assignedStation, directCylinder(before) ? 'Engine' : before.group,

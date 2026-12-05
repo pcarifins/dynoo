@@ -99,9 +99,9 @@ export function ProcessControls({ selected, current, station, uid, type }: {
 
   return <div className="rounded-lg border border-slate-200 p-3 text-sm">
     {!run && current?.pendingTiming && <p>Waiting for Firestore confirmation</p>}
-    {run && <p className="text-base font-semibold text-blue-800">{current?.retest ? 'Retest elapsed' : 'Process elapsed'} · <LiveElapsed since={run.startedAt} pending={current?.pendingTiming} /></p>}
+    {run && <p className="text-base font-semibold text-blue-800">{(current?.retest||current?.inspectionPurpose==='Independent Retest') ? 'Retest elapsed' : 'Process elapsed'} · <LiveElapsed since={run.startedAt} pending={current?.pendingTiming} /></p>}
     {canStart && <button type="button" disabled={busy} onClick={start} className="rounded-md bg-slate-900 px-3 py-2 font-semibold text-white">
-      {busy ? 'Confirming start…' : current?.retest ? 'Start Retest' : type === 'GLT' ? 'Start GLT' : 'Start Testing'}
+      {busy ? 'Confirming start…' : (current?.retest||current?.inspectionPurpose==='Independent Retest') ? 'Start Retest' : type === 'GLT' ? 'Start GLT' : 'Start Testing'}
     </button>}
     {!canStart && !canFinishRun(selected, current, uid, station, type) && !current?.pendingTiming &&
       <p>Only the operator who started this run at this station can finish it. Reopen the checksheet if the order changed.</p>}

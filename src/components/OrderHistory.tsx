@@ -70,6 +70,7 @@ export function OrderHistory({ job, onClose, role }: { job: JobOrder; onClose: (
           </div>
           <button type="button" className="rounded-md border border-slate-300 px-2 py-1 text-sm" onClick={onClose}>Close</button>
         </header>
+        {job.inspectionPurpose==='Independent Retest'&&<section className="rounded-lg border border-slate-200 p-3 text-sm space-y-1"><b>Independent retest · GLT N/A</b><p>{job.notes}</p>{job.previousReference&&<p>Reference: {job.previousReference}</p>}<p>{job.independentRetestApproval?'Approved by '+job.independentRetestApproval.approvedBy+' · '+formatFirestoreTimestamp(job.independentRetestApproval.approvedAt):'Pending SPV approval'}</p></section>}
         <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-sm">
           <div><dt>Received · WITA</dt><dd>{formatFirestoreTimestamp(job.receivedAt)}</dd></div>
           <div><dt>{job.status === 'Done' ? 'Total Lead Time' : 'Current aging'}</dt><dd>{job.status === 'Done'

@@ -183,6 +183,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if(reason&&(order.route==='Direct Cylinder'||input.stationCode==='TB-CYL'||!order.compatibilityRequired||reason.length>500||reason.length<5))throw Error('Exception requires a governed non-cylinder JO and a 5–500 character technical reason.');
       if(order.compatibilityRequired&&!reason)await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       tx.update(orderRef(input.joId), {
+        ...(order.inspectionPurpose==='Independent Retest'&&!order.assignedStationCode?{independentRetestApproval:{approvedByUid:uid,approvedBy:actor.displayName,approvedAt:serverTimestamp(),stationCode:station.code}}:{}),
         ...(reason?{allocationOverride:{stationCode:station.code,reason,approvedByUid:uid,approvedBy:actor.displayName,approvedAt:serverTimestamp()}}:order.allocationOverride?{allocationOverride:null}:{}),
         assignedStation: station.name, assignedStationCode: station.code,
         queueOrder: input.queueOrder, workflowVersion: input.workflowVersion + 1,
@@ -246,6 +247,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (order.activeTest) throw new Error('Testing has already started.');
       if (!staff.stationCodes.includes(input.stationCode)) throw new Error('You are not assigned to this workstation.');
       const station = await stationFor(tx, input.stationCode, order.route==='Direct Cylinder'?'Engine':order.group, input.testType);
+      if(!glt&&order.inspectionPurpose==='Independent Retest'&&!order.independentRetestApproval)throw Error('SPV approval and workstation assignment required.');
       if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder' && order.route!=='Performance Only') || order.assignedStationCode !== station.code)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }

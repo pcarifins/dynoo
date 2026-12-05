@@ -661,9 +661,10 @@ test('published digital revisions pin active runs and both UAT tracks use approv
   const independentDyno=await client('independent-dyno','operator',['D1']);
   const independentId=await independentDyno.workflow.createJobOrder({...registration(idFor('INDEPENDENT')),productId:product,componentName:engine.component,model:engine.unitModel,receivingStationCode:'D1',independentRetest:true,notes:'Verification after site repair',previousReference:'SITE-REF'});
   const independent=await job(independentId);assert.equal(independent.gltStatus,'Not Applicable');assert.equal(independent.assignedStationCode,null);assert.equal(independent.inspectionPurpose,'Independent Retest');
-  await assert.rejects(independentDyno.workflow.startTest({joId:independentId,workflowVersion:0,stationCode:'D1',testType:'Performance'}),/assigned/);
+  await assert.rejects(independentDyno.workflow.startTest({joId:independentId,workflowVersion:0,stationCode:'D1',testType:'Performance'}),/approval|assigned/);
   await supervisor.workflow.allocateWorkstation({joId:independentId,workflowVersion:0,stationCode:'D1',queueOrder:1});
   assert.equal((await job(independentId)).assignedStationCode,'D1');
+  assert.equal((await job(independentId)).independentRetestApproval.approvedByUid,supervisor.uid);
   const autoOrder=await operator.workflow.createJobOrder({...registration(idFor('AUTO-QUEUE')),productId:product,componentName:engine.component,model:engine.unitModel});
   await startGlt(autoOrder,0);
   const autoRevision=(await job(autoOrder)).activeTest.sheetRevisionId;

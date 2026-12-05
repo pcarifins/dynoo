@@ -63,6 +63,7 @@ export interface JobOrder {
   inspectionPurpose?: 'Independent Retest';
   retestReceivingStation?: string;
   previousReference?: string;
+  independentRetestApproval?: {approvedByUid:string;approvedBy:string;approvedAt:Timestamp;stationCode:string};
   compatibilityRequired?: true;
   componentModel?: string;
   performanceStatus: GateResult | 'Waiting' | 'Ongoing';
