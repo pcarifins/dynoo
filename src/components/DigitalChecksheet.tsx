@@ -18,6 +18,7 @@ export function DigitalChecksheet({selected,current,station,uid,process,close}:{
  const [loading,setLoading]=useState(!!revisionId||(manual&&!!selected.productId));const [error,setError]=useState('');const [busy,setBusy]=useState(false);
  const [answers,setAnswers]=useState<Record<string,string>>({});const [paper,setPaper]=useState<Record<string,string>>({});
  const [notes,setNotes]=useState('');const [paperConfirmed,setPaperConfirmed]=useState(false);
+ const [draftLoaded,setDraftLoaded]=useState('');const [draftState,setDraftState]=useState('');
  const [photo,setPhoto]=useState('');const [photoBusy,setPhotoBusy]=useState(false);const [photoError,setPhotoError]=useState('');
  useEffect(()=>{
    let alive=true;setSheet(undefined);setReference(undefined);setAnswers({});setPaper({});setPaperConfirmed(false);setError('');
@@ -54,6 +55,10 @@ export function DigitalChecksheet({selected,current,station,uid,process,close}:{
  if(sheet){try{result=evaluateSheet(sheet,answers).result;}catch{result=undefined;}}
  const canFinish=canFinishRun(selected,current,uid,station,process);
  const ready=canFinish&&!busy&&!loading&&!photoBusy;
+ const run=current?.activeTest;
+ const draftKey=canFinish&&!loading&&(manual||sheet)&&run?.startedAt?'dynodyn-draft-v1:'+JSON.stringify([uid,selected.id,station,process,run.startedAt.toMillis(),revisionId??reference?.name??'paper',fields.map(f=>[f.id,f.kind,f.min,f.max,f.required,f.options])]):'';
+ useEffect(()=>{if(!draftKey){setDraftLoaded('');return;}setDraftState('');try{const raw=localStorage.getItem(draftKey);if(raw){const saved=JSON.parse(raw);if(typeof saved.savedAt==='number'&&Date.now()-saved.savedAt<24*3600000&&saved.answers&&saved.paper&&typeof saved.notes==='string'){setAnswers(saved.answers);setPaper(saved.paper);setNotes(saved.notes);setPaperConfirmed(saved.paperConfirmed===true);setDraftState('Draft restored');}else localStorage.removeItem(draftKey);}}catch{setDraftState('Local draft unavailable');}setDraftLoaded(draftKey);},[draftKey]);
+ useEffect(()=>{if(!draftKey||draftLoaded!==draftKey)return;try{localStorage.setItem(draftKey,JSON.stringify({savedAt:Date.now(),answers,paper,notes,paperConfirmed}));}catch{setDraftState('Local draft unavailable');}},[draftKey,draftLoaded,answers,paper,notes,paperConfirmed]);
  const manualFallback=manual&&!fields.length&&!loading&&!error;
  function manualNotes(){
    const lines=states.filter(s=>answers[s.f.id]?.trim()).map(({f,result})=>f.label+': '+answers[f.id]+(f.unit?' '+f.unit:'')+' ['+result+']');
@@ -69,6 +74,7 @@ export function DigitalChecksheet({selected,current,station,uid,process,close}:{
      if(manual)await submitManual({...common,result:target});
      else if(sheet)await submitDigital({...common,revisionId:sheet.id,answers});
      else return;
+     if(draftKey)try{localStorage.removeItem(draftKey);}catch{/* confirmed submit takes precedence */}
      close();
    }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}
  }
@@ -107,7 +113,7 @@ export function DigitalChecksheet({selected,current,station,uid,process,close}:{
     </fieldset>
    </div>
    <footer className="shrink-0 border-t bg-white p-3 flex flex-wrap items-center justify-between gap-2">
-    <div className="min-w-0 flex-1"><p className="font-semibold text-sm">Required checks · {states.filter(s=>s.f.required&&['GOOD','NG'].includes(s.result)).length}/{fields.filter(f=>f.required).length} · NG {states.filter(s=>s.result==='NG').length}</p><p role="status" className="text-xs text-slate-600">Judgment · {result??(manualFallback&&paperConfirmed?'Paper judgment':'Incomplete')}</p><progress className="w-full accent-[#142e50]" max={Math.max(1,fields.filter(f=>f.required).length)} value={states.filter(s=>s.f.required&&['GOOD','NG'].includes(s.result)).length}/></div>
+    <div className="min-w-0 flex-1"><p className="font-semibold text-sm">Required checks · {states.filter(s=>s.f.required&&['GOOD','NG'].includes(s.result)).length}/{fields.filter(f=>f.required).length} · NG {states.filter(s=>s.result==='NG').length}</p>{draftState&&<p className="text-xs text-slate-500">{draftState}</p>}<p role="status" className="text-xs text-slate-600">Judgment · {result??(manualFallback&&paperConfirmed?'Paper judgment':'Incomplete')}</p><progress className="w-full accent-[#142e50]" max={Math.max(1,fields.filter(f=>f.required).length)} value={states.filter(s=>s.f.required&&['GOOD','NG'].includes(s.result)).length}/></div>
     <div className="flex gap-2"><button type="button" className="rounded bg-emerald-700 text-white px-4 py-2 text-sm font-semibold disabled:opacity-35" disabled={!ready||!(manualFallback?paperConfirmed:complete&&result==='GOOD')} onClick={()=>void submit('GOOD')}>{manual?'Finish GOOD':'Submit GOOD'}</button><button type="button" className="rounded bg-red-700 text-white px-4 py-2 text-sm font-semibold disabled:opacity-35" disabled={!ready||!notes.trim()||!(manualFallback?paperConfirmed:complete&&result==='NG')} onClick={()=>void submit('NG')}>{manual?'Finish NG':'Submit NG'}</button></div>
    </footer>
   </section></div>;

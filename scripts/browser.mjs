@@ -292,6 +292,14 @@ try {
   assert.ok(await fields.count()>0);
   for(let index=0;index<await fields.count();index++)await fields.nth(index).getByRole('button',{name:'GOOD',exact:true}).click();
   await digital.getByText('Judgment · GOOD').waitFor();
+  await digital.getByLabel('Observation').fill('Autosave recovery check');
+  await digital.getByRole('button',{name:'Close',exact:true}).click();
+  await operatorPage.reload();
+  await operatorPage.getByText('Connected · synced',{exact:true}).waitFor();
+  await operatorPage.getByRole('region',{name:'Active GLT'}).getByRole('button',{name:'Continue testing'}).click();
+  await digital.getByText('Draft restored',{exact:true}).waitFor();
+  assert.equal(await digital.getByLabel('Observation').inputValue(),'Autosave recovery check');
+  await digital.getByText('Judgment · GOOD').waitFor();
   operatorPage.once('dialog',d=>d.accept());
   await digital.getByRole('button', { name: 'Submit GOOD',exact:true }).click();
   console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
@@ -300,7 +308,7 @@ try {
   const approvalResponse=await fetch(dataOrigin+'/v1/projects/'+projectId+'/databases/(default)/documents/roomApprovals/pm-engine-hd7857-engineassy',{
     method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
     body:JSON.stringify({fields:{productId:{stringValue:'pm-engine-hd7857-engineassy'},stationCodes:{arrayValue:{values:[{stringValue:'D1'}]}}}})});
-  assert.ok(approvalResponse.ok);
+  assert.ok(approvalResponse.ok,await approvalResponse.text());
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
   await stationSelect.locator('option[value="D1"]').waitFor({state:'attached'});
   await stationSelect.selectOption('D1');
