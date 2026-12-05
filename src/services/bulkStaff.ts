@@ -41,10 +41,11 @@ export function parseStaffRoster(raw:string):BulkStaffRow[]{
     seen.add(username);return {name,username,role,stationCodes};
   });
 }
+export function minimumStaffPasswordLength(privileged=false){return privileged?12:8;}
 export function initialStaffPassword(privileged=false){
   // 32 unambiguous characters; uniform selection, no separators to type.
   const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const random=crypto.getRandomValues(new Uint8Array(privileged?18:12));
+  const random=crypto.getRandomValues(new Uint8Array(privileged?12:8));
   return 'Qa'+Array.from(random,value=>alphabet[value&31]).join('');
 }
 export function staffPasswordTable(rows:readonly {username:string;password?:string;status:string}[]){

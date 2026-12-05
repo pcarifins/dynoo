@@ -212,12 +212,12 @@ try {
   await adminPage.getByText('1 created · 0 failed',{exact:true}).waitFor();
   await adminPage.getByRole('button',{name:'Show all passwords',exact:true}).click();
   const initialPassword=await adminPage.locator('code.select-all').textContent();
-  assert.match(initialPassword??'',/^Qa[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12}$/);
+  assert.match(initialPassword??'',/^Qa[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/);
   assert.equal(await adminPage.getByRole('button',{name:'Copy all credentials',exact:true}).count(),1);
   await adminPage.getByRole('button',{name:'Hide all passwords',exact:true}).click();
   assert.equal(await adminPage.locator('code.select-all').count(),0);
   await adminPage.getByRole('button',{name:'Change initial password',exact:true}).click();
-  const edited='Qa'+crypto.randomUUID().replaceAll('-','').slice(0,14);
+  const edited='Qa'+crypto.randomUUID().replaceAll('-','').slice(0,6);
   await adminPage.getByLabel('New initial password',{exact:true}).fill(edited);
   await adminPage.getByLabel('Confirm initial password',{exact:true}).fill(edited);
   await adminPage.getByRole('button',{name:'Save initial password',exact:true}).click();

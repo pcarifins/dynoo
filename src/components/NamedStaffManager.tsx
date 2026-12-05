@@ -5,7 +5,7 @@ import {collection,doc,onSnapshot,runTransaction,updateDoc,type DocumentData} fr
 import {getFirebase} from '../services/firebase';
 import {testingStations} from '../services/stationAccess';
 import {BulkStaffSetup} from './BulkStaffSetup';
-import {authLogin,normalizeUsername} from '../services/bulkStaff';
+import {authLogin,normalizeUsername,minimumStaffPasswordLength} from '../services/bulkStaff';
 import type {StaffRole} from '../types';
 
 export function NamedStaffManager({managerRole='admin'}:{managerRole?:StaffRole}){
@@ -28,6 +28,7 @@ export function NamedStaffManager({managerRole='admin'}:{managerRole?:StaffRole}
       if(role==='operator'&&!stations.length)throw Error('Select at least one authorized workstation.');
       if(!name.trim())throw Error('Enter a staff name.');
       if(!uid){
+        if(password.length<minimumStaffPasswordLength(role!=='operator'))throw Error('Password is too short for this role.');
         secondary=initializeApp(auth.app.options,'staff-provision-'+crypto.randomUUID());
         const temporary=initializeAuth(secondary,{persistence:inMemoryPersistence});
         if(auth.emulatorConfig)connectAuthEmulator(temporary,auth.emulatorConfig.protocol+'://'+auth.emulatorConfig.host+':'+auth.emulatorConfig.port);
@@ -62,7 +63,7 @@ export function NamedStaffManager({managerRole='admin'}:{managerRole?:StaffRole}
     <form onSubmit={submit} className="space-y-3"><fieldset disabled={busy||bulkBusy} className="space-y-3">
       <label className="block text-sm">Account label<input className="block w-full rounded border p-2" value={name} required maxLength={120} onChange={e=>setName(e.target.value)}/></label>
       <label className="block text-sm">Existing Auth UID (optional, for recovery)<input className="block w-full rounded border p-2" value={existingUid} onChange={e=>setExistingUid(e.target.value)}/></label>
-      {!existingUid.trim()&&<div className="grid sm:grid-cols-2 gap-2"><label className="block text-sm">Username<input type="text" autoCapitalize="none" spellCheck={false} required className="block w-full rounded border p-2" value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm">Initial password<input type="password" autoComplete="new-password" required minLength={8} className="block w-full rounded border p-2" value={password} onChange={e=>setPassword(e.target.value)}/></label></div>}
+      {!existingUid.trim()&&<div className="grid sm:grid-cols-2 gap-2"><label className="block text-sm">Username<input type="text" autoCapitalize="none" spellCheck={false} required className="block w-full rounded border p-2" value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm">Initial password<input type="password" autoComplete="new-password" required minLength={minimumStaffPasswordLength(role!=='operator')} className="block w-full rounded border p-2" value={password} onChange={e=>setPassword(e.target.value)}/></label></div>}
       <label className="block text-sm">Role<select className="block w-full rounded border p-2" value={role} onChange={e=>setRole(e.target.value as StaffRole)}>
         {(managerRole==='qaMaster'?['operator','supervisor']:['operator','supervisor','qaMaster']).map(r=><option key={r}>{r}</option>)}
       </select></label>
