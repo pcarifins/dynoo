@@ -186,7 +186,7 @@ service cloud.firestore {
       return directCylinder(order) ? code == 'TB-CYL' &&
         (!order.get('compatibilityRequired', false) || standardCylinder(order.componentName) ||
           explicitCylinderApproval(order.productId)) :
-        (!order.get('compatibilityRequired', false) || allowedRoom(order.productId,
+        (!order.get('compatibilityRequired', false) || (code != 'TB-CYL' && (order.get('allocationOverride',null) != null ? order.allocationOverride.stationCode : '') == code) || allowedRoom(order.productId,
           get(/databases/$(database)/documents/catalogProducts/$(order.productId)).data, code));
     }
     function performanceReady(order) {
@@ -252,6 +252,21 @@ service cloud.firestore {
         compatibleRun(before,after.assignedStationCode) &&
         validStation(after.assignedStationCode, after.assignedStation, directCylinder(before) ? 'Engine' : before.group,
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
+    }
+
+    function manualDispatch(before,after,profile) {
+      let exception = after.get('allocationOverride',null);
+      return before.status == 'In Performance' && performanceReady(before) &&
+        before.get('activeTest',null) == null &&
+        only(['assignedStation','assignedStationCode','queueOrder','workflowVersion','updatedAt','allocationOverride']) &&
+        after.queueOrder is int && after.queueOrder >= 1 && after.queueOrder <= 999 &&
+        validStation(after.assignedStationCode,after.assignedStation,directCylinder(before)?'Engine':before.group,
+          ['Engine Dynamometer Bays','Power Train & Bench Stations']) &&
+        (exception == null ? compatibleRun(after,after.assignedStationCode) :
+          before.get('compatibilityRequired',false) && !directCylinder(before) && after.assignedStationCode != 'TB-CYL' &&
+          exception.keys().hasOnly(['stationCode','reason','approvedByUid','approvedBy','approvedAt']) &&
+          exception.stationCode == after.assignedStationCode && text(exception.reason,5,500) &&
+          exception.approvedByUid == request.auth.uid && exception.approvedBy == profile.displayName && exception.approvedAt == request.time);
     }
 
     function reorderWaiting(before,after) {
@@ -366,7 +381,7 @@ service cloud.firestore {
           : profile.role in ['supervisor', 'admin'] &&
             (before.status in ['Retest Review', 'MRI Review']
               ? text(before.get('lastAttemptId', null), 1, 128) && reopenForRetest(joId, before, after, profile)
-              : (reorderWaiting(before,after) || dispatch(before, after))));
+              : (reorderWaiting(before,after) || manualDispatch(before,after,profile))));
     }
 
     function gltMeasurement(data, key) {
@@ -648,6 +663,18 @@ service cloud.firestore {
     }
 
     // Separate immutable, size-capped evidence. No photo blobs in analytics attempt queries.
+    // Approval is a separate, immutable review of an already committed attempt.
+    match /inspectionApprovals/{id} {
+      allow get: if activeStaff() && (!stagingDevice() || !testOrder(resource.data.joId)) &&
+        (!testStaff() || (testOrder(resource.data.joId) && uatEnabled()));
+      allow create: if roleIn(['supervisor']) && canWriteOrder(request.resource.data.joId) &&
+        request.resource.data.keys().hasOnly(['attemptId','joId','approvedByUid','approvedBy','approvedAt']) &&
+        request.resource.data.attemptId == id && request.resource.data.approvedByUid == request.auth.uid &&
+        request.resource.data.approvedBy == staff().displayName && request.resource.data.approvedAt == request.time &&
+        get(attemptPath(id)).data.joId == request.resource.data.joId &&
+        get(attemptPath(id)).data.operatorUid != request.auth.uid;
+    }
+
     match /attemptEvidence/{id} {
       allow get: if activeStaff() && (!stagingDevice() || !testOrder(resource.data.joId)) &&
         (!testStaff() || (testOrder(resource.data.joId) && uatEnabled()));

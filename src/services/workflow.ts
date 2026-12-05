@@ -163,18 +163,21 @@ export function createWorkflow(db: Firestore, uid: string) {
     return id;
   }
 
-  async function allocateWorkstation(input: { joId: string; workflowVersion: number; stationCode: string; queueOrder: number }) {
+  async function allocateWorkstation(input: { joId: string; workflowVersion: number; stationCode: string; queueOrder: number; overrideReason?:string }) {
     if (!Number.isInteger(input.queueOrder) || input.queueOrder < 1 || input.queueOrder > 999) {
       throw new Error('Queue position must be between 1 and 999.');
     }
     await runTransaction(db, async (tx) => {
-      await authorized(tx, canDispatch);
+      const actor=await authorized(tx, canDispatch);
       const order = await currentOrder(tx, input.joId, input.workflowVersion, 'In Performance');
       if (order.activeTest) throw new Error('Testing has already started.');
       if(order.route==='Direct Cylinder' && input.stationCode!=='TB-CYL')throw new Error('Cylinder requires TB-CYL.');
       const station = await stationFor(tx, input.stationCode, order.route==='Direct Cylinder'?'Engine':order.group, 'Performance');
-      if(order.compatibilityRequired)await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
+      const reason=input.overrideReason?.trim();
+      if(reason&&(order.route==='Direct Cylinder'||input.stationCode==='TB-CYL'||!order.compatibilityRequired||reason.length>500||reason.length<5))throw Error('Exception requires a governed non-cylinder JO and a 5–500 character technical reason.');
+      if(order.compatibilityRequired&&!reason)await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       tx.update(orderRef(input.joId), {
+        ...(reason?{allocationOverride:{stationCode:station.code,reason,approvedByUid:uid,approvedBy:actor.displayName,approvedAt:serverTimestamp()}}:order.allocationOverride?{allocationOverride:null}:{}),
         assignedStation: station.name, assignedStationCode: station.code,
         queueOrder: input.queueOrder, workflowVersion: input.workflowVersion + 1,
         updatedAt: serverTimestamp(),
@@ -240,7 +243,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (!glt && ((order.gltStatus !== 'GOOD' && order.route!=='Direct Cylinder') || order.assignedStationCode !== station.code)) {
         throw new Error('This job order must pass GLT and be assigned to your workstation.');
       }
-      if (!glt && order.compatibilityRequired) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
+      if (!glt && order.compatibilityRequired && !(order.allocationOverride?.stationCode===input.stationCode && order.route!=='Direct Cylinder' && input.stationCode!=='TB-CYL')) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       const sheet = order.productId && order.inspectionMode!=='manual'
         ? (await tx.get(doc(db, 'sheetBindings', bindingId(order.productId, input.testType)))).data()
         : undefined;
@@ -281,7 +284,7 @@ export function createWorkflow(db: Firestore, uid: string) {
           active.stationCode !== input.stationCode) {
         throw new Error('Start this test at your workstation before submitting its checksheet.');
       }
-      if (!glt && order.compatibilityRequired) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
+      if (!glt && order.compatibilityRequired && !(order.allocationOverride?.stationCode===input.stationCode && order.route!=='Direct Cylinder' && input.stationCode!=='TB-CYL')) await requireRoom(tx,order.productId,input.stationCode,undefined,order.route==='Direct Cylinder'?order.componentName:undefined);
       let digitalParts = 0;
       if (order.productId && order.inspectionMode!=='manual') {
         if (!digital || digital.revisionId !== active.sheetRevisionId) throw new Error('Submit the approved revision pinned to this run.');

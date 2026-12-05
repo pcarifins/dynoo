@@ -557,7 +557,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
         uid={uid} process="Performance" close={() => setPerfOrder(null)} />}
       {receiveGroup && <NewJoModal key={currentStation.code} fixedGroup={receiveGroup} receivingStationCode={currentStation.code} direct={currentStation.code==='TB-CYL'} isOpen={newJo} onClose={() => setNewJo(false)} />}
       </fieldset>
-      {historyOrder && <OrderHistory key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
+      {historyOrder && <OrderHistory role={profile.role} key={historyOrder.id} job={jobsById.get(historyOrder.id) ?? historyOrder} onClose={() => setHistoryOrder(null)} />}
     </div>
   );
 }

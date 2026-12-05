@@ -1,13 +1,14 @@
-import {doc,getDocFromServer} from 'firebase/firestore';
+import {doc,getDocFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
 import { getFirebase } from '../services/firebase';
 import { loadCertificateEvidence, verifyCertificateStaff } from '../services/certificate';
 import { useEffect, useRef, useState } from 'react';
 import { formatFirestoreTimestamp, subscribeOrderAttempts } from '../services/db';
 import { durationBetween, formatDuration } from '../services/leadTime';
 import { LiveElapsed } from './ProcessTiming';
-import type { JobOrder, TestingAttempt } from '../types';
+import {loadSheet,type Field} from '../services/checksheets';
+import type { JobOrder, TestingAttempt, StaffRole, InspectionApproval } from '../types';
 
-export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => void }) {
+export function OrderHistory({ job, onClose, role }: { job: JobOrder; onClose: () => void; role:StaffRole }) {
   const [attempts, setAttempts] = useState<TestingAttempt[]>([]);
   const [loading, setLoading] = useState(true);
   const [cached, setCached] = useState(false);
@@ -118,7 +119,7 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
             </dl>
             {attempt.notes && <p className="mt-2 whitespace-pre-wrap text-slate-600">{attempt.notes}</p>}
             {attempt.overallResult==='NG'&&<AttemptPhoto id={attempt.id}/>}
-            <AttemptReport job={job} attempt={attempt} disabled={cached||loading||!!error}/>
+            <AttemptReport role={role} job={job} attempt={attempt} disabled={cached||loading||!!error}/>
           </details>
         ))}
       </section>
@@ -128,4 +129,10 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
 
 function AttemptPhoto({id}:{id:string}){const [image,setImage]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);return <div className="mt-2"><button type="button" className="underline text-xs" disabled={busy} onClick={async()=>{if(image){setImage('');return;}setBusy(true);setMessage('');try{const row=(await getDocFromServer(doc(getFirebase().db,'attemptEvidence',id))).data();if(typeof row?.image==='string'&&row.image.startsWith('data:image/jpeg;base64,'))setImage(row.image);else setMessage('No photo evidence saved.');}catch{setMessage('Photo unavailable or access denied.');}finally{setBusy(false);}}}>{busy?'Loading photo…':image?'Hide evidence':'View NG photo evidence'}</button>{message&&<p className="text-xs">{message}</p>}{image&&<img src={image} alt="NG evidence" className="max-h-72 max-w-full object-contain rounded border mt-2"/>}</div>;}
 
-function AttemptReport({job,attempt,disabled}:{job:JobOrder;attempt:TestingAttempt;disabled:boolean}){const [busy,setBusy]=useState(false);const [error,setError]=useState('');return <div className="mt-2"><button type="button" disabled={busy||disabled} className="rounded border px-3 py-1 text-xs disabled:opacity-40" onClick={async()=>{setBusy(true);setError('');try{const {db,auth}=getFirebase();const uid=auth.currentUser?.uid;if(!uid)throw Error('Sign in to download evidence.');const confirmed=(await getDocFromServer(doc(db,'testingAttempts',attempt.id))).data();if(!confirmed||confirmed.joId!==job.id||auth.currentUser?.uid!==uid)throw Error('Attempt unavailable.');const {downloadInspectionRecord}=await import('../services/inspectionPdf');await downloadInspectionRecord(job,{...confirmed,id:attempt.id} as TestingAttempt,()=>auth.currentUser?.uid===uid);}catch(cause){setError(String(cause));}finally{setBusy(false);}}}>{busy?'Preparing…':'Download inspection record'}</button>{error&&<p role="alert" className="text-xs text-red-700">{error}</p>}</div>;}
+function AttemptReport({job,attempt,disabled,role}:{job:JobOrder;attempt:TestingAttempt;disabled:boolean;role:StaffRole}){
+ const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [approval,setApproval]=useState<InspectionApproval>();const [checked,setChecked]=useState(false);
+ async function fetchApproval(){const {db}=getFirebase();const row=(await getDocFromServer(doc(db,'inspectionApprovals',attempt.id))).data();const value=row as InspectionApproval|undefined;if(value&&value.joId!==job.id)throw Error('Approval does not match this record.');setApproval(value);setChecked(true);return value;}
+ async function approve(){if(!window.confirm('Approve this recorded inspection result as QC Product Test Supervisor? This does not change GOOD/NG or authorize retest.'))return;setBusy(true);setError('');try{const {db,auth}=getFirebase();const uid=auth.currentUser?.uid;if(!uid)throw Error('Sign in to approve.');await runTransaction(db,async tx=>{const staff=(await tx.get(doc(db,'staff',uid))).data();const saved=(await tx.get(doc(db,'testingAttempts',attempt.id))).data();const ref=doc(db,'inspectionApprovals',attempt.id);const existing=await tx.get(ref);if(staff?.active!==true||staff.role!=='supervisor'||saved?.joId!==job.id||saved.operatorUid===uid)throw Error('Supervisor approval requires a saved attempt by another account.');if(!existing.exists())tx.set(ref,{attemptId:attempt.id,joId:job.id,approvedByUid:uid,approvedBy:staff.displayName,approvedAt:serverTimestamp()});});await fetchApproval();}catch(cause){setError(String(cause));}finally{setBusy(false);}}
+ async function download(){setBusy(true);setError('');try{const {db,auth}=getFirebase();const uid=auth.currentUser?.uid;if(!uid)throw Error('Sign in to download evidence.');const confirmed=(await getDocFromServer(doc(db,'testingAttempts',attempt.id))).data();if(!confirmed||confirmed.joId!==job.id||auth.currentUser?.uid!==uid)throw Error('Attempt unavailable.');const review=await fetchApproval();let fields:Field[]=[];if(confirmed.sheetRevisionId)fields=(await loadSheet(db,confirmed.sheetRevisionId)).fields;const {downloadInspectionRecord}=await import('../services/inspectionPdf');await downloadInspectionRecord(job,{...confirmed,id:attempt.id} as TestingAttempt,()=>auth.currentUser?.uid===uid,review,fields);}catch(cause){setError(String(cause));}finally{setBusy(false);}}
+ return <div className="mt-3 space-y-2 rounded border border-slate-200 p-2"><p className="text-xs font-medium">SPV review: {approval?'Approved · '+approval.approvedBy:checked?'Pending approval':'Not checked'}</p><div className="flex flex-wrap gap-2"><button type="button" disabled={busy||disabled} className="rounded border px-3 py-1 text-xs disabled:opacity-40" onClick={()=>void download()}>{busy?'Processing…':'Download inspection record'}</button><button type="button" disabled={busy||disabled} className="rounded border px-3 py-1 text-xs disabled:opacity-40" onClick={async()=>{setBusy(true);setError('');try{await fetchApproval();}catch(cause){setError(String(cause));}finally{setBusy(false);}}}>Check approval</button>{role==='supervisor'&&!approval&&<button type="button" disabled={busy||disabled} className="rounded bg-[#142e50] text-white px-3 py-1 text-xs disabled:opacity-40" onClick={()=>void approve()}>Approve inspection record</button>}</div>{error&&<p role="alert" className="text-xs text-red-700">{error}</p>}</div>;
+}

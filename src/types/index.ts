@@ -34,7 +34,11 @@ export interface ActiveTest {
   stationCode: string;
 }
 
+export interface AllocationOverride {stationCode:string;reason:string;approvedByUid:string;approvedBy:string;approvedAt:Timestamp;}
+export interface InspectionApproval {attemptId:string;joId:string;approvedByUid:string;approvedBy:string;approvedAt:Timestamp;}
+
 export interface JobOrder {
+  allocationOverride?: AllocationOverride | null;
   inspectionMode?: 'manual';
   productId?: string;
   receivedAt?: Timestamp;

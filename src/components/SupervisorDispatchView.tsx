@@ -18,6 +18,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
   const [searchQuery, setSearchQuery] = useState('');
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [pendingOrder, setPendingOrder] = useState('');
+  const [exceptions,setExceptions]=useState<Record<string,boolean>>({});const [reasons,setReasons]=useState<Record<string,string>>({});
   const [showSuggestions,setShowSuggestions]=useState(false);
   const [error, setError] = useState('');
   const [catalog,setCatalog]=useState<Record<string,DocumentData[]>>({});
@@ -42,16 +43,18 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
     return [p.id,{codes,exception:!codes.length,engine:p.compGroup==='Engine'&&!approved}];
   }));
 
-  async function handleAllocation(job: JobOrder, stationCode: string, queueOrder:number) {
+  async function handleAllocation(job: JobOrder, stationCode: string, queueOrder:number, overrideReason?:string) {
     setError('');
-    if(job.productId && mapping[job.productId]?.engine &&
+    if(overrideReason&&!window.confirm('Confirm this workstation can safely test the actual component, fixtures, capacity and approved procedure. Record a JO-specific exception?'))return;
+    if(!overrideReason&&job.productId && mapping[job.productId]?.engine &&
       !window.confirm('Confirm the actual dyno capacity, fixture and model capability for this job before assignment.'))return;
     setPendingOrder(job.id);
     try {
       await allocateWorkstation({
         joId: job.id, workflowVersion: job.workflowVersion ?? 0,
-        stationCode, queueOrder,
+        stationCode, queueOrder, overrideReason,
       });
+      setExceptions(old=>({...old,[job.id]:false}));setReasons(old=>({...old,[job.id]:''}));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -106,10 +109,14 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
           {!readyOrders.length && <p className="text-sm text-slate-600">No matching job orders are awaiting performance testing.</p>}
           {readyOrders.map((job) => {
             const policy=job.productId&&job.compatibilityRequired?mapping[job.productId]:undefined;
-            const stations=eligibleStations(job);
+            const standardStations=eligibleStations(job);
+            const showException=!!exceptions[job.id];
+            const extra=job.compatibilityRequired&&job.route!=='Direct Cylinder'&&mappingReady?workstations.filter(st=>st.status!=='Maintenance'&&st.code!=='TB-CYL'&&['Engine Dynamometer Bays','Power Train & Bench Stations'].includes(st.category)&&st.compatibleGroups.includes(job.group)&&!standardStations.some(s=>s.code===st.code)):[];
+            const stations=[...standardStations,...(showException?extra:extra.filter(s=>s.code===job.assignedStationCode))];
             const suggestion=suggestions.get(job.id);
             const recommendation=suggestion?.station;
             const choice = selections[job.id] ?? job.assignedStationCode ?? recommendation?.code ?? '';
+            const overrideNeeded=extra.some(st=>st.code===choice)&&choice!==job.assignedStationCode;
             const nextQueue=Math.min(999,Math.max(0,...jobOrders.filter(j=>j.id!==job.id&&j.status==='In Performance'&&j.assignedStationCode===choice).map(j=>j.queueOrder||0))+1);
             const queue=choice===job.assignedStationCode?job.queueOrder||1:nextQueue;
             const actual=stationQueue(jobOrders,job.assignedStationCode??'');
@@ -117,25 +124,29 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
             const rank=choice===job.assignedStationCode&&position>=0?position+1:stationQueue(jobOrders,choice).length+1;
             const move=async(direction:-1|1)=>{const other=actual[position+direction];if(!other)return;setPendingOrder(job.id);setError('');try{await moveQueue({joId:job.id,otherId:other.id,stationCode:job.assignedStationCode!,version:job.workflowVersion??0,otherVersion:other.workflowVersion??0,direction,ordered:actual.map(j=>({id:j.id,version:j.workflowVersion??0}))});}catch(cause){setError(String(cause));}finally{setPendingOrder('');}};
             return (
-              <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
-                <div>
+              <div key={job.id} className="grid gap-3 border-t border-slate-200 pt-3 text-sm xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] xl:items-center">
+                <div className="min-w-0 break-words">
                   {onDetail?<button type="button" className="font-semibold underline text-left" onClick={()=>onDetail(job)}>{job.joNumber} · {job.componentName}</button>:<p className="font-semibold">{job.joNumber} · {job.componentName}</p>}
-                  <p className="text-slate-600">{job.assignedStation || 'Unassigned'}</p>
+                  <p className="text-slate-600">{job.model} · {job.assignedStation || 'Unassigned'}</p>
+                  {job.allocationOverride&&<p className="text-xs text-amber-800 break-words">Manual exception: {job.allocationOverride.reason} · {job.allocationOverride.approvedBy}</p>}
                   {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO · projected waiting queue {rank}</p>}
                   {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}
                 </div>
-                <div className="flex items-center gap-2">
-                  <select aria-label={`Workstation for ${job.joNumber}`} className="rounded-md border border-slate-300 p-2" value={choice}
+                <div className="min-w-0 space-y-2">
+                  {!job.activeTest&&extra.length>0&&<label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={showException} disabled={!!pendingOrder} onChange={e=>{setExceptions(old=>({...old,[job.id]:e.target.checked}));setSelections(old=>({...old,[job.id]:job.assignedStationCode??recommendation?.code??''}));}}/>Show other eligible workstations (manual exception)</label>}
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-2">
+                  <select aria-label={`Workstation for ${job.joNumber}`} className="min-w-0 w-full rounded-md border border-slate-300 p-2" value={choice}
                     disabled={!!job.activeTest||!!pendingOrder} onChange={(event) => setSelections((previous) => ({ ...previous, [job.id]: event.target.value }))}>
                     <option value="">Select workstation</option>
-                    {stations.map((station) => <option key={station.id} value={station.code}>{station.name}</option>)}
+                    {stations.map((station) => <option key={station.id} value={station.code}>{station.name}{extra.some(s=>s.code===station.code)?' · Exception':''}</option>)}
                   </select>
-                  <div className="text-xs"><span>Queue</span><div className="flex items-center gap-1"><button type="button" aria-label={'Move '+job.joNumber+' up'} className="rounded border px-2 py-1 disabled:opacity-30" disabled={!!pendingOrder||!!job.activeTest||choice!==job.assignedStationCode||position<=0} onClick={()=>void move(-1)}>↑</button><b aria-label={'Queue for '+job.joNumber} className="w-7 text-center tabular-nums">{job.activeTest?'Running':rank}</b><button type="button" aria-label={'Move '+job.joNumber+' down'} className="rounded border px-2 py-1 disabled:opacity-30" disabled={!!pendingOrder||!!job.activeTest||choice!==job.assignedStationCode||position<0||position>=actual.length-1} onClick={()=>void move(1)}>↓</button></div></div>
+                  {job.activeTest?<span className="whitespace-nowrap rounded bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800">Running</span>:<div className="text-xs"><span>Queue</span><div className="flex items-center gap-1"><button type="button" aria-label={'Move '+job.joNumber+' up'} className="rounded border px-2 py-1 disabled:opacity-30" disabled={!!pendingOrder||choice!==job.assignedStationCode||position<=0} onClick={()=>void move(-1)}>↑</button><b aria-label={'Queue for '+job.joNumber} className="min-w-6 text-center tabular-nums">{rank}</b><button type="button" aria-label={'Move '+job.joNumber+' down'} className="rounded border px-2 py-1 disabled:opacity-30" disabled={!!pendingOrder||choice!==job.assignedStationCode||position<0||position>=actual.length-1} onClick={()=>void move(1)}>↓</button></div></div>}
                   <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-50"
-                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || !Number.isInteger(queue)||queue<1||queue>999||choice === job.assignedStationCode}
-                    onClick={() => handleAllocation(job, choice,queue)}>
+                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || !Number.isInteger(queue)||queue<1||queue>999||choice === job.assignedStationCode||(overrideNeeded&&(reasons[job.id]??'').trim().length<5)}
+                    onClick={() => handleAllocation(job, choice,queue,overrideNeeded?reasons[job.id]:undefined)}>
                     {pendingOrder === job.id ? 'Saving…' : 'Assign'}
-                  </button>
+                  </button></div>
+                  {overrideNeeded&&<label className="block text-xs text-amber-800">Technical reason (JO-specific exception)<textarea aria-label={'Exception reason for '+job.joNumber} className="block w-full rounded border border-amber-300 p-2" maxLength={500} rows={2} value={reasons[job.id]??''} onChange={e=>setReasons(old=>({...old,[job.id]:e.target.value}))}/></label>}
                 </div>
               </div>
             );
