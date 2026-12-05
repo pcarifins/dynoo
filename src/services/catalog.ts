@@ -8,6 +8,19 @@ export async function listCatalog(db: Firestore, name: CatalogCollection) {
   return (await getDocsFromServer(collection(db, name))).docs.map((snap) => snap.data());
 }
 
+// Receiving choices only: avoid rereading large catalogs on every modal opening.
+// Never use this cache to approve an engineering standard or commit a JO.
+const receivingCache=new WeakMap<Firestore,Map<string,{at:number;promise:ReturnType<typeof listCatalog>}>>();
+export function listReceivingCatalog(db:Firestore,name:'catalogProducts'|'catalogAssemblers',uid:string,force=false){
+  if(!uid||!navigator.onLine)return listCatalog(db,name);
+  let cache=receivingCache.get(db);if(!cache){cache=new Map();receivingCache.set(db,cache);}
+  const key=uid+':'+name;
+  for(const [k,v] of cache)if(!k.startsWith(uid+':')||Date.now()-v.at>=120000)cache.delete(k);
+  const prior=cache.get(key);if(prior&&(!force||Date.now()-prior.at<30000))return prior.promise;
+  const promise=listCatalog(db,name);cache.set(key,{at:Date.now(),promise});
+  void promise.catch(()=>{if(cache?.get(key)?.promise===promise)cache.delete(key);});return promise;
+}
+
 export async function saveDraft(db: Firestore, name: CatalogCollection, id: string, data: Draft, expected: number) {
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) throw new Error('Use an ID with letters, digits, underscores or hyphens.');
   await runTransaction(db, async (tx) => {
@@ -16,9 +29,11 @@ export async function saveDraft(db: Firestore, name: CatalogCollection, id: stri
     if (actual !== expected) throw new Error('The draft changed. Reload it before saving.');
     tx.set(ref, { ...data, id, status: 'DRAFT', revision: actual + 1, updatedAt: serverTimestamp() });
   });
+  receivingCache.delete(db);
 }
 
 export async function importReference(db: Firestore, report: (message: string) => void) {
+  receivingCache.delete(db);
   const { default: source } = await import('../data/reference/aquality-catalog.json');
   const templates = source.templates.map((template) => ({ ...template, process: template.testStage === 'GLT' ? 'GLT' : 'Performance' }));
   const profiles: Draft[] = source.standards.map((profile) => ({ ...profile,

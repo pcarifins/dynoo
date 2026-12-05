@@ -1,6 +1,6 @@
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { getFirebase } from '../services/firebase';
-import { listCatalog } from '../services/catalog';
+import { listReceivingCatalog } from '../services/catalog';
 import {bindingId,type Product} from '../services/checksheets';
 import {receivingProducts,type ReceivingProduct} from '../services/roomMaster';
 import React, { useEffect, useState } from 'react';
@@ -38,6 +38,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [core, setCore] = useState(false);
   const [bindingState,setBindingState]=useState<{id:string;published:boolean;error?:string}>();
   const [ready, setReady] = useState(false);
+  const [catalogRefresh,setCatalogRefresh]=useState(0);
   const [productId, setProductId] = useState('');
   const [assembler, setAssembler] = useState('');
   const family=direct?'CYL':fixedGroup==='Engine'?'ENG':'PT';
@@ -51,8 +52,9 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
     if (!isOpen) return;
     let alive = true;
     setReady(false); setErrorMsg(''); setProductId(''); setModel(''); setSearch('');setAssembler('');
-    const { db } = getFirebase();
-    Promise.all([listCatalog(db, 'catalogProducts'), listCatalog(db, 'catalogAssemblers'),
+    const { db,auth } = getFirebase();
+    const uid=auth.currentUser?.uid??'';
+    Promise.all([listReceivingCatalog(db, 'catalogProducts',uid,catalogRefresh>0), listReceivingCatalog(db, 'catalogAssemblers',uid,catalogRefresh>0),
       getDocFromServer(doc(db, 'systemConfig', 'checksheets')), getDocFromServer(doc(db,'systemConfig','coreTrial'))]).then(([products, staff, config, trial]) => {
       if (!alive) return;
       setCatalog(receivingProducts(products as Product[],fixedGroup,false,direct));
@@ -62,7 +64,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
       setReady(true);
     }, (cause) => { if (alive) setErrorMsg(cause.message); });
     return () => { alive = false; };
-  }, [isOpen,fixedGroup,direct]);
+  }, [isOpen,fixedGroup,direct,catalogRefresh]);
 
   if (!isOpen) return null;
 
@@ -145,6 +147,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
           </div>
         )}
 
+        <div className="flex justify-end px-6 pt-2"><button type="button" className="text-xs underline" disabled={!ready||isSubmitting} onClick={()=>setCatalogRefresh(v=>v+1)}>Refresh master choices</button></div>
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
           

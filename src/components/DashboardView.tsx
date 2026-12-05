@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getFirebase } from '../services/firebase';
 import { calculateKpis, witaDay, witaRange, witaWeeks, type Dimension, type Filters, type Grain, type Range } from '../services/kpi';
-import { emptyKpiFeed, loadAttemptOrders, subscribeKpiFeeds } from '../services/kpiFeeds';
+import { emptyKpiFeed, loadAttemptOrders, loadKpiSnapshot } from '../services/kpiFeeds';
 import { formatDuration } from '../services/leadTime';
 import type { JobOrder, Workstation } from '../types';
 import { useServerNow } from './ProcessTiming';
@@ -63,22 +63,28 @@ export function DashboardView(props: {
         max={witaDay(Date.now()).slice(0,7)} min="2000-01" onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)&&e.target.value<=witaDay(Date.now()).slice(0,7)&&e.target.value>='2000-01')setMonth(e.target.value);}} /></label>
     </header>
     <Analytics key={`${range.fromMs}:${range.toMs}:${retry}`} {...props} range={range} grain={grain} dimension={dimension}
-      filters={filters} setFilters={setFilters} retry={() => setRetry((value) => value + 1)} />
+      filters={filters} setFilters={setFilters} forceRefresh={retry>0} retry={() => setRetry((value) => value + 1)} />
   </div>;
 }
 
-function Analytics({ scope, activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry }: {
+function Analytics({ scope, activeOrders, workstations, activeReady, synced, range, grain, dimension, filters, setFilters, retry, forceRefresh }: {
   scope: OrderScope; activeOrders: JobOrder[]; workstations: Workstation[]; activeReady: boolean; synced: boolean;
   onNavigateToGlt: () => void; onNavigateToPerf: () => void;
-  range: Range; grain: Grain; dimension: Dimension; filters: Filters; setFilters: (filters: Filters) => void; retry: () => void;
+  range: Range; grain: Grain; dimension: Dimension; filters: Filters; setFilters: (filters: Filters) => void; retry: () => void; forceRefresh:boolean;
 }) {
-  const { db } = getFirebase();
+  const { db,auth } = getFirebase();
   const [feed, setFeed] = useState(emptyKpiFeed);
   const [related, setRelated] = useState<Record<string, JobOrder | null>>({});
   const [joinError, setJoinError] = useState('');
   const [agingPage, setAgingPage] = useState(0);
   const now = useServerNow();
-  useEffect(() => subscribeKpiFeeds(db, range, setFeed, scope,true), [db, range, scope]);
+  useEffect(()=>{
+    if(!synced)return;
+    const uid=auth.currentUser?.uid;if(!uid)return;
+    let alive=true;
+    loadKpiSnapshot(db,range,scope,uid,forceRefresh).then(value=>{if(alive&&auth.currentUser?.uid===uid)setFeed(value);},cause=>{if(alive)setFeed({...emptyKpiFeed,loading:false,error:String(cause.message??cause)});});
+    return()=>{alive=false;};
+  },[db,auth,range,scope,forceRefresh,synced]);
 
   const known = new Set([...activeOrders, ...feed.data.received, ...feed.data.completed].map((job) => job.id));
   const missing = [...new Set(feed.data.attempts.map((attempt) => attempt.joId))]
@@ -130,11 +136,13 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
     <section className={panel} aria-label="Data coverage and freshness">
       <p role="status" className="text-sm font-semibold">
         {dates} · {feed.loading ? 'Loading report' : feed.error ? 'Report unavailable' : feed.pending ? 'Writes pending confirmation' :
-          feed.cached || !synced ? 'Cached or awaiting synchronization' : 'Firestore synchronized'}
+          feed.cached || !synced ? 'Cached or awaiting synchronization' : 'Report snapshot · manual refresh'}
       </p>
-      {feed.freshness !== undefined && <p className="text-xs text-slate-600">Oldest last-confirmed report snapshot · {
+      {feed.freshness !== undefined && <p className="text-xs text-slate-600">Report requested · {
         new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Makassar' }).format(feed.freshness)
       } WITA (client observation time)</p>}
+      <button type="button" className="rounded border px-3 py-1 text-sm" disabled={feed.loading||!synced} onClick={retry}>Refresh report</button>
+      <p className="text-xs text-slate-600">Historical KPIs reflect the displayed snapshot; active queue and aging remain live. Repeated loads within two minutes reuse the snapshot.</p>
       {(feed.error || joinError) && <p role="alert" className="text-sm text-red-700">{feed.error || `Order details unavailable. ${joinError}`}
         <button type="button" className="ml-2 underline" onClick={retry}>Retry reporting</button></p>}
       {feed.truncated.length > 0 && <p role="status" className="text-sm font-semibold text-amber-900">

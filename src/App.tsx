@@ -336,6 +336,10 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
 
   const operatorHistory=profile.role==='operator';
   const historyNeeded=operatorHistory&&view==='pipeline';
+  // Keep full visibility for pipeline, multi-station profiles and legacy manual sessions.
+  const onlyCode=operatorHistory&&scope==='operations'&&profile.stationCodes.length===1&&view!=='pipeline'&&view!=='capacity'?profile.stationCodes[0]:undefined;
+  const activeField=onlyCode?.startsWith('GLT-')?'group':'assignedStationCode';
+  const activeValue=onlyCode==='GLT-E'?'Engine':onlyCode==='GLT-PT'?'Power Train':onlyCode;
   useEffect(() => subscribeWorkspace((event) => {
     if ('error' in event) delete confirmed.current[event.feed];
     else if (!event.fromCache && !event.pending) {
@@ -346,7 +350,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
       if (saved && 'rows' in saved) event={...saved,fromCache:true,pending:event.pending};
     }
     setFeeds((previous) => ({ ...previous, [event.feed]: event }));
-  }, undefined, scope,operatorHistory?'active':'all'), [retry, scope,operatorHistory]);
+  }, undefined, scope,operatorHistory?'active':'all',activeValue?{field:activeField,value:activeValue}:undefined), [retry, scope,operatorHistory,activeField,activeValue]);
   useEffect(()=>{
     if(!operatorHistory)return;
     if(!historyNeeded){delete confirmed.current.completedOrders;setFeeds(prev=>({...prev,completedOrders:{feed:'completedOrders',rows:[],fromCache:false,pending:false}}));return;}

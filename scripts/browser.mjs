@@ -128,7 +128,8 @@ try {
   const { page: adminPage } = await pageAt(browserOrigin);
   await login(adminPage, admin.email);
   await adminPage.getByText('Connected · synced', { exact: true }).waitFor();
-  await adminPage.getByText(/Firestore synchronized/).waitFor();
+  await adminPage.getByText(/Report snapshot · manual refresh/).waitFor();
+  await adminPage.getByRole('button',{name:'Refresh report',exact:true}).waitFor();
   if(await adminPage.getByText('Detailed analytics',{exact:true}).count()) await adminPage.getByText('Detailed analytics',{exact:true}).click();
   await adminPage.getByRole('heading', { name: 'Lead Time and quality' }).waitFor();
   if (capture) await adminPage.screenshot({path:join(capture,'admin.png')});

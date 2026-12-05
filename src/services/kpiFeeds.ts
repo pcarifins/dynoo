@@ -86,3 +86,34 @@ export function subscribeMonthlyOutput(db:Firestore,month:string,scope:OrderScop
  const stops=requests.map((q,i)=>onSnapshot(q,{includeMetadataChanges:true},snap=>{slots.set(i,{rows:snap.docs,ready:!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites});emit();},cause=>{error=cause.message;emit();}));
  return ()=>stops.forEach(stop=>stop());
 }
+
+// Historical reports are bounded snapshots, not long-lived subscriptions.
+// Cache is scoped to the current authenticated UID, in memory only.
+const reportCache=new WeakMap<Firestore,Map<string,{at:number;promise:Promise<KpiFeed>}>>();
+const REPORT_TTL=120000;
+export function loadKpiSnapshot(db:Firestore,range:Range,scope:OrderScope,uid:string,force=false):Promise<KpiFeed>{
+  let cache=reportCache.get(db);if(!cache){cache=new Map();reportCache.set(db,cache);}
+  const key=JSON.stringify([uid,scope,range.fromMs,range.toMs]);
+  const previous=cache.get(key);if(previous&&(!force||Date.now()-previous.at<30000)&&Date.now()-previous.at<REPORT_TTL)return previous.promise;
+  for(const [k,v] of cache)if(Date.now()-v.at>=REPORT_TTL||!k.startsWith(JSON.stringify([uid]).slice(0,-1)+','))cache.delete(k);
+  const at=Date.now();
+  const promise=(async():Promise<KpiFeed>=>{
+    const keys=['received','completed','attempts'] as const;
+    const ranges=witaWeeks(range);
+    const results=await Promise.all(keys.map(async key=>{
+      const field=key==='received'?'receiveDate':key==='completed'?'completedAt':'finishedAt';
+      const source=collection(db,key==='attempts'?'testingAttempts':'jobOrders');
+      const requests=ranges.flatMap(slice=>operationalSlices(source,key==='attempts'?'joId':scope==='manual'?'joNumber':documentId(),[
+        where(field,'>=',Timestamp.fromMillis(slice.fromMs)),where(field,'<',Timestamp.fromMillis(slice.toMs)),orderBy(field,'desc'),
+        ...(key==='attempts'?[orderBy('joId','desc')]:scope==='manual'?[orderBy('joNumber','desc')]:[]),orderBy(documentId(),'desc'),limit(kpiPageSize)
+      ],scope));
+      const snaps=await Promise.all(requests.map(q=>getDocsFromServer(q)));
+      return {key,rows:snaps.flatMap(s=>s.docs).filter(d=>!d.metadata.hasPendingWrites),partial:snaps.some(s=>s.size===kpiPageSize),cached:snaps.some(s=>s.metadata.fromCache),pending:snaps.some(s=>s.metadata.hasPendingWrites)};
+    }));
+    const rows=(key:typeof keys[number])=>results.find(r=>r.key===key)!.rows;
+    return {loading:false,cached:results.some(r=>r.cached),pending:results.some(r=>r.pending),truncated:results.filter(r=>r.partial).map(r=>r.key),freshness:at,data:{received:rows('received').map(r=>readJob(r.id,r.data())),completed:rows('completed').map(r=>readJob(r.id,r.data())),attempts:rows('attempts').map(r=>({...r.data(),id:r.id} as TestingAttempt))}};
+  })();
+  cache.set(key,{at,promise});
+  void promise.then(feed=>{if((feed.cached||feed.pending)&&cache?.get(key)?.promise===promise)cache.delete(key);},()=>{if(cache?.get(key)?.promise===promise)cache.delete(key);});
+  return promise;
+}
