@@ -12,6 +12,8 @@ import {
   setDoc, terminate, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { subscribeWorkspace } from '../src/services/db.ts';
+import {loadKpiSnapshot} from '../src/services/kpiFeeds.ts';
+import {witaDay,witaRange} from '../src/services/kpi.ts';
 import { createWorkflow } from '../src/services/workflow.ts';
 import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../src/data/initialTemplates.ts';
 
@@ -878,3 +880,21 @@ test('receiving requires the matching GLT station in both service and rules', as
   await denied(setDoc(doc(dynoOperator.db,'jobOrders',id),{...original,id,joNumber:id,createdBy:dynoOperator.uid,
     receiveDate:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
 });
+
+
+test('read optimization: scoped active feed and bounded UID-specific report reuse',async()=>{
+  const statuses=['In GLT','In Performance','MRI Review','Retest Review'];
+  const full=await getDocsFromServer(query(collection(supervisor.db,'jobOrders'),where('status','in',statuses)));
+  const expected=full.docs.filter(d=>!d.id.startsWith('UAT-')&&d.data().group==='Engine').map(d=>d.id).sort();
+  const actual=await new Promise((resolve,reject)=>{
+    const stop=subscribeWorkspace(event=>{if('error'in event){stop();reject(Error(event.error));}else if(event.feed==='activeOrders'&&!event.fromCache&&!event.pending){stop();resolve(event.rows.map(j=>j.id).sort());}},operator.db,'operations','activeJobs',{field:'group',value:'Engine'});
+  });
+  assert.deepEqual(actual,expected);
+  const day=witaDay(Date.now());const range=witaRange(day,day);
+  const first=loadKpiSnapshot(supervisor.db,range,'operations',supervisor.uid);
+  const repeat=loadKpiSnapshot(supervisor.db,range,'operations',supervisor.uid,true);
+  assert.equal(first,repeat,'repeat refresh must share the original request');
+  const result=await first;assert.equal(result.loading,false);assert.equal(result.cached,false);
+  const distinct=loadKpiSnapshot(admin.db,range,'operations',admin.uid);
+  assert.notEqual(first,distinct);await distinct;
+},20000);

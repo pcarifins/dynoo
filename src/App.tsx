@@ -336,6 +336,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
 
   const operatorHistory=profile.role==='operator';
   const historyNeeded=operatorHistory&&view==='pipeline';
+  const [historyReady,setHistoryReady]=useState(false);
   // Keep full visibility for pipeline, multi-station profiles and legacy manual sessions.
   const onlyCode=operatorHistory&&scope==='operations'&&profile.stationCodes.length===1&&view!=='capacity'&&(view!=='pipeline'||!profile.stationCodes[0]?.startsWith('GLT-'))?profile.stationCodes[0]:undefined;
   const activeField=onlyCode?.startsWith('GLT-')?'group':'assignedStationCode';
@@ -369,10 +370,10 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   useEffect(()=>{
     if(!operatorHistory)return subscribeWorkspace(applyFeed,undefined,scope,'history');
     previouslySynced.current=false;
-    if(!historyNeeded){delete confirmed.current.completedOrders;setFeeds(prev=>({...prev,completedOrders:{feed:'completedOrders',rows:[],fromCache:false,pending:false}}));return;}
+    if(!historyNeeded){setHistoryReady(false);delete confirmed.current.completedOrders;setFeeds(prev=>({...prev,completedOrders:{feed:'completedOrders',rows:[],fromCache:false,pending:false}}));return;}
     setFeeds(prev=>{const next={...prev};delete next.completedOrders;return next;});
     return subscribeWorkspace(event=>{
-      if('error' in event)delete confirmed.current[event.feed];else if(!event.fromCache&&!event.pending){confirmed.current[event.feed]=event;setLastSync(Date.now());}
+      if('error' in event)delete confirmed.current[event.feed];else if(!event.fromCache&&!event.pending){confirmed.current[event.feed]=event;setLastSync(Date.now());setHistoryReady(true);}
       setFeeds(prev=>({...prev,[event.feed]:event}));
     },undefined,scope,'history');
   },[operatorHistory,historyNeeded,retry,scope]);
@@ -417,7 +418,7 @@ function ScopedWorkspace({scope, onTransportLost, readyOffline, snapshot, manual
   const feedValues = Object.values(feeds);
   const failed = feedValues.filter((event) => 'error' in event);
   const pending = pendingWrites > 0 || feedValues.some((event) => 'pending' in event && event.pending);
-  const synced = activeScopeReady===activeScopeKey&&feedValues.length === Object.keys(feedNames).length &&
+  const synced = activeScopeReady===activeScopeKey&&(!historyNeeded||historyReady)&&feedValues.length === Object.keys(feedNames).length &&
     feedValues.every((event) => 'fromCache' in event && !event.fromCache && !event.pending);
   const serverTime=useServerNow();
   useEffect(()=>{

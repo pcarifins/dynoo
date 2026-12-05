@@ -129,7 +129,12 @@ try {
   await login(adminPage, admin.email);
   await adminPage.getByText('Connected · synced', { exact: true }).waitFor();
   await adminPage.getByText(/Report snapshot · manual refresh/).waitFor();
-  await adminPage.getByRole('button',{name:'Refresh report',exact:true}).waitFor();
+  const refreshReport=adminPage.getByRole('button',{name:'Refresh report',exact:true});
+  await refreshReport.waitFor();
+  const snapshotTime=await adminPage.getByText(/Report requested/).textContent();
+  await refreshReport.click();
+  await adminPage.getByText(/Report snapshot · manual refresh/).waitFor();
+  assert.equal(await adminPage.getByText(/Report requested/).textContent(),snapshotTime,'immediate report refresh reuses confirmed snapshot');
   if(await adminPage.getByText('Detailed analytics',{exact:true}).count()) await adminPage.getByText('Detailed analytics',{exact:true}).click();
   await adminPage.getByRole('heading', { name: 'Lead Time and quality' }).waitFor();
   if (capture) await adminPage.screenshot({path:join(capture,'admin.png')});

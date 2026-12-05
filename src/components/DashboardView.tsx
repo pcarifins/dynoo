@@ -142,7 +142,7 @@ function Analytics({ scope, activeOrders, workstations, activeReady, synced, ran
         new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Makassar' }).format(feed.freshness)
       } WITA (client observation time)</p>}
       <button type="button" className="rounded border px-3 py-1 text-sm" disabled={feed.loading||!synced} onClick={retry}>Refresh report</button>
-      <p className="text-xs text-slate-600">Historical KPIs reflect the displayed snapshot; active queue and aging remain live. Repeated loads within two minutes reuse the snapshot.</p>
+      <p className="text-xs text-slate-600">Historical KPIs reflect the displayed snapshot; active queue and aging remain live. Repeated loads within two minutes reuse the snapshot; manual refresh is limited to once every 30 seconds.</p>
       {(feed.error || joinError) && <p role="alert" className="text-sm text-red-700">{feed.error || `Order details unavailable. ${joinError}`}
         <button type="button" className="ml-2 underline" onClick={retry}>Retry reporting</button></p>}
       {feed.truncated.length > 0 && <p role="status" className="text-sm font-semibold text-amber-900">
