@@ -1,3 +1,5 @@
+import {useEffect,useRef} from 'react';
+import {autoAllocate} from '../services/db';
 import { ClipboardCheck, Clock, AlertTriangle, Plus } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import { LiveElapsed } from './ProcessTiming';
@@ -13,6 +15,8 @@ export function GltWorkspace({station, stations, jobs, uid, ready, busy, locked,
   const queue=scope.filter(j=>j.status==='In GLT'&&!j.activeTest).sort((a,b)=>a.queueOrder-b.queueOrder||(Date.parse(a.receiveDate)||0)-(Date.parse(b.receiveDate)||0));
   const active=scope.filter(j=>j.activeTest?.stationCode===station.code&&j.activeTest.testType==='GLT');
   const mri=scope.filter(j=>['MRI Review','Retest Review'].includes(j.status)&&j.gltStatus==='NG');
+  const attempted=useRef(new Set<string>());
+  useEffect(()=>{if(!authorized||!ready||busy)return;const next=scope.find(j=>j.status==='In Performance'&&j.gltStatus==='GOOD'&&j.productId&&!j.assignedStationCode&&!attempted.current.has(j.id+':'+j.workflowVersion));if(next){attempted.current.add(next.id+':'+next.workflowVersion);void autoAllocate(next.id).catch(cause=>console.warn('Auto allocation pending',cause));}},[authorized,ready,busy,jobs,station.code]);
   const canStart=authorized&&ready&&!busy&&station.status!=='Maintenance'&&!active.length&&!station.activeJoId;
   return <section aria-label="GLT workspace" className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
@@ -37,7 +41,7 @@ export function GltWorkspace({station, stations, jobs, uid, ready, busy, locked,
       </div>)}
     </section>
     <section aria-label="Waiting queue" className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-      <h2 className="font-bold">Current Queue</h2>
+      <h2 className="font-bold">Current Queue</h2><p className="text-xs text-slate-500">{scope.filter(j=>j.status==='In Performance'&&j.gltStatus==='GOOD'&&!j.assignedStationCode).length} GLT GOOD awaiting compatible room / exception review</p>
       {!queue.length&&<p className="text-sm text-slate-500">No job orders waiting for GLT.</p>}
       {queue.map(j=><div key={j.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
         <div><b>{j.joNumber}</b><p className="text-sm">{j.model} · {j.componentName}</p><p className="text-xs text-slate-600">{j.priority}{j.retest?' · Reinspection':''}</p></div>

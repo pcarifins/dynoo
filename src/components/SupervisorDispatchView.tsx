@@ -4,7 +4,8 @@ import {collection,onSnapshot,type DocumentData} from 'firebase/firestore';
 import {standardRoomCodes} from '../services/roomMaster';
 import { SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
-import { allocateWorkstation } from '../services/db';
+import { allocateWorkstation,autoAllocate,moveQueue } from '../services/db';
+import {stationQueue} from '../services/queue';
 import { RetestReview } from './RetestReview';
 
 export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DISPATCH', onDetail }: {
@@ -17,7 +18,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
   const [searchQuery, setSearchQuery] = useState('');
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [pendingOrder, setPendingOrder] = useState('');
-  const [queues,setQueues]=useState<Record<string,string>>({});const [showSuggestions,setShowSuggestions]=useState(false);
+  const [showSuggestions,setShowSuggestions]=useState(false);
   const [error, setError] = useState('');
   const [catalog,setCatalog]=useState<Record<string,DocumentData[]>>({});
   useEffect(()=>{
@@ -77,8 +78,7 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
     const station=candidates.find(s=>s.code===override)??[...candidates].sort((a,b)=>(projected.get(a.code)??0)-(projected.get(b.code)??0)||a.code.localeCompare(b.code))[0];
     if(!station)continue;
     const queue=Math.min(999,(endOfQueue.get(station.code)??0)+1);
-    const entered=Number(queues[job.id]);
-    endOfQueue.set(station.code,Math.max(queue,Number.isInteger(entered)&&entered>=1&&entered<=999?entered:0));
+    endOfQueue.set(station.code,queue);
     projected.set(station.code,(projected.get(station.code)??0)+1);
     suggestions.set(job.id,{station,queue});
   }
@@ -100,8 +100,8 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
             <input className="mt-1 block w-full max-w-md rounded-md border border-slate-300 p-2"
               value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="JO number, model or component" />
           </label>
-          <div className="flex items-center gap-2"><button type="button" aria-expanded={showSuggestions} className="flex items-center gap-1 rounded-full border border-blue-200 text-blue-800 px-3 py-1 text-xs font-semibold" onClick={()=>setShowSuggestions(v=>!v)}><Sparkles className="h-4 w-4"/>AI suggestion</button><span className="text-xs text-slate-500">Pre-filled recommendation · SPV confirms</span></div>
-          {showSuggestions&&<div className="rounded-lg bg-blue-50 p-3 text-sm"><b>Dispatch suggestion</b><p>{readyOrders.filter(j=>!j.assignedStationCode&&!j.activeTest).length} unassigned in this view. Compatible non-maintenance rooms ranked by projected queue load, urgent JO first; change room or queue before Assign. Rule-based recommendation, not generative AI.</p></div>}
+          <div className="flex items-center gap-2"><button type="button" aria-expanded={showSuggestions} className="flex items-center gap-1 rounded-full border border-blue-200 text-blue-800 px-3 py-1 text-xs font-semibold" onClick={()=>setShowSuggestions(v=>!v)}><Sparkles className="h-4 w-4"/>AI suggestion</button><span className="text-xs text-slate-500">GLT GOOD auto-routes verified models · SPV overrides exceptions</span><button type="button" disabled={!!pendingOrder||!readyOrders.some(j=>!j.assignedStationCode&&!j.activeTest)} className="rounded border px-2 py-1 text-xs disabled:opacity-40" onClick={async()=>{setPendingOrder('auto');setError('');try{for(const j of allReady.filter(j=>!j.assignedStationCode&&!j.activeTest))await autoAllocate(j.id);}catch(cause){setError(String(cause));}finally{setPendingOrder('');}}}>Retry auto allocation</button></div>
+          {showSuggestions&&<div className="rounded-lg bg-blue-50 p-3 text-sm"><b>Dispatch suggestion</b><p>{readyOrders.filter(j=>!j.assignedStationCode&&!j.activeTest).length} unassigned in this view. Compatible non-maintenance rooms ranked by projected queue load, urgent JO first; change room with Assign; up/down adjusts the confirmed waiting queue. Rule-based recommendation, not generative AI.</p></div>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {!readyOrders.length && <p className="text-sm text-slate-600">No matching job orders are awaiting performance testing.</p>}
           {readyOrders.map((job) => {
@@ -111,24 +111,28 @@ export function SupervisorDispatchView({ jobOrders, workstations, initialTab='DI
             const recommendation=suggestion?.station;
             const choice = selections[job.id] ?? job.assignedStationCode ?? recommendation?.code ?? '';
             const nextQueue=Math.min(999,Math.max(0,...jobOrders.filter(j=>j.id!==job.id&&j.status==='In Performance'&&j.assignedStationCode===choice).map(j=>j.queueOrder||0))+1);
-            const queue=Number(queues[job.id]??(choice===job.assignedStationCode?job.queueOrder||1:choice===suggestion?.station.code?suggestion.queue:nextQueue));
+            const queue=choice===job.assignedStationCode?job.queueOrder||1:nextQueue;
+            const actual=stationQueue(jobOrders,job.assignedStationCode??'');
+            const position=actual.findIndex(j=>j.id===job.id);
+            const rank=choice===job.assignedStationCode&&position>=0?position+1:stationQueue(jobOrders,choice).length+1;
+            const move=async(direction:-1|1)=>{const other=actual[position+direction];if(!other)return;setPendingOrder(job.id);setError('');try{await moveQueue({joId:job.id,otherId:other.id,stationCode:job.assignedStationCode!,version:job.workflowVersion??0,otherVersion:other.workflowVersion??0,direction,ordered:actual.map(j=>({id:j.id,version:j.workflowVersion??0}))});}catch(cause){setError(String(cause));}finally{setPendingOrder('');}};
             return (
               <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
                 <div>
                   {onDetail?<button type="button" className="font-semibold underline text-left" onClick={()=>onDetail(job)}>{job.joNumber} · {job.componentName}</button>:<p className="font-semibold">{job.joNumber} · {job.componentName}</p>}
                   <p className="text-slate-600">{job.assignedStation || 'Unassigned'}</p>
-                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO · proposed queue {suggestion?.queue}</p>}
+                  {recommendation&&<p className="text-xs text-blue-700">Suggested: {recommendation.name} · {load(recommendation.code)} assigned JO · projected waiting queue {rank}</p>}
                   {job.compatibilityRequired && <p className="text-xs text-amber-700">{!mappingReady?'Loading standard mapping…':policy?.exception||!policy?'Exception: review Room Compatibility':policy.engine?'Confirm actual dyno capacity at assignment':'Standard / approved rooms'}</p>}
                 </div>
                 <div className="flex items-center gap-2">
                   <select aria-label={`Workstation for ${job.joNumber}`} className="rounded-md border border-slate-300 p-2" value={choice}
-                    disabled={!!job.activeTest||!!pendingOrder} onChange={(event) => {setSelections((previous) => ({ ...previous, [job.id]: event.target.value }));setQueues(previous=>{const copy={...previous};delete copy[job.id];return copy;});}}>
+                    disabled={!!job.activeTest||!!pendingOrder} onChange={(event) => setSelections((previous) => ({ ...previous, [job.id]: event.target.value }))}>
                     <option value="">Select workstation</option>
                     {stations.map((station) => <option key={station.id} value={station.code}>{station.name}</option>)}
                   </select>
-                  <label className="text-xs">Queue<input aria-label={'Queue for '+job.joNumber} type="number" min={1} max={999} className="block w-20 rounded border p-2" value={queues[job.id]??queue} disabled={!!job.activeTest||!!pendingOrder} onChange={e=>setQueues(prev=>({...prev,[job.id]:e.target.value}))}/></label>
+                  <div className="text-xs"><span>Queue</span><div className="flex items-center gap-1"><button type="button" aria-label={'Move '+job.joNumber+' up'} className="rounded border px-2 py-1 disabled:opacity-30" disabled={!!pendingOrder||!!job.activeTest||choice!==job.assignedStationCode||position<=0} onClick={()=>void move(-1)}>↑</button><b aria-label={'Queue for '+job.joNumber} className="w-7 text-center tabular-nums">{job.activeTest?'Running':rank}</b><button type="button" aria-label={'Move '+job.joNumber+' down'} className="rounded border px-2 py-1 disabled:opacity-30" disabled={!!pendingOrder||!!job.activeTest||choice!==job.assignedStationCode||position<0||position>=actual.length-1} onClick={()=>void move(1)}>↓</button></div></div>
                   <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-50"
-                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || !Number.isInteger(queue)||queue<1||queue>999||(choice === job.assignedStationCode&&queue===job.queueOrder)}
+                    disabled={!!pendingOrder || !!job.activeTest || !stations.some((station) => station.code === choice) || !Number.isInteger(queue)||queue<1||queue>999||choice === job.assignedStationCode}
                     onClick={() => handleAllocation(job, choice,queue)}>
                     {pendingOrder === job.id ? 'Saving…' : 'Assign'}
                   </button>

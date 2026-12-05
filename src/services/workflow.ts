@@ -1,7 +1,7 @@
 import { receivingGroup, testingStations } from './stationAccess';
 import { standardRoomCodes } from './roomMaster';
 import { bindingId, evaluateSheet, type Sheet } from './checksheets';
-import { collection, doc, runTransaction, serverTimestamp, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocsFromServer, query, where, runTransaction, serverTimestamp, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
 import { INITIAL_CHECKSHETS, INITIAL_WORKSTATIONS } from '../data/initialTemplates';
 import type { ComponentGroup, PriorityLevel, StaffProfile, StaffRole, TestMeasurementRecord } from '../types';
 
@@ -179,6 +179,55 @@ export function createWorkflow(db: Firestore, uid: string) {
         queueOrder: input.queueOrder, workflowVersion: input.workflowVersion + 1,
         updatedAt: serverTimestamp(),
       });
+    });
+  }
+
+  // One-time auto routing: after GLT GOOD, never overwrites a supervisor decision.
+  // Separate from the committed GLT result; offline/exception routing does not undo the inspection.
+  async function autoAllocate(joId:string){
+    if(joId.startsWith('UAT-'))return 'exception';
+    const initial=(await getDocFromServer(orderRef(joId))).data();
+    if(!initial||initial.status!=='In Performance'||initial.gltStatus!=='GOOD'||initial.assignedStationCode||!initial.compatibilityRequired||!initial.productId)return 'not-needed';
+    const [lower,upper]=await Promise.all([getDocsFromServer(query(collection(db,'jobOrders'),where('status','==','In Performance'),where('joNumber','<','UAT-'))),getDocsFromServer(query(collection(db,'jobOrders'),where('status','==','In Performance'),where('joNumber','>=','UAT.')))]);
+    const queued=[...lower.docs,...upper.docs].map(d=>d.data()).filter(d=>d.assignedStationCode);
+    return runTransaction(db,async tx=>{
+      const actor=await authorized(tx,['operator','supervisor','admin']);
+      const order=(await tx.get(orderRef(joId))).data();
+      if(!order||order.status!=='In Performance'||order.gltStatus!=='GOOD'||order.activeTest||order.assignedStationCode||!order.compatibilityRequired||!order.productId)return 'not-needed';
+      if(actor.role==='operator'&&!actor.stationCodes.includes(order.group==='Engine'?'GLT-E':'GLT-PT'))throw Error('Auto route requires the matching GLT operator.');
+      const product=(await tx.get(doc(db,'catalogProducts',order.productId))).data();
+      if(!product?.active||product.unitModel!==order.model||product.component!==order.componentName||product.group!==order.group)return 'exception';
+      const approval=(await tx.get(doc(db,'roomApprovals',order.productId))).data();
+      if(product.compGroup==='Engine'&&!approval)return 'exception'; // individual dyno capability must be approved once
+      const relation=approval?undefined:(await tx.get(doc(db,'catalogRelationships',order.productId+'--Performance'))).data();
+      const codes:string[]=approval?.productId===order.productId&&Array.isArray(approval.stationCodes)?approval.stationCodes:approval?[]:standardRoomCodes({active:product.active,unitModel:product.unitModel,component:product.component,compGroup:product.compGroup},relation);
+      const validCodes=[...new Set(codes)].filter(c=>['D1','D2','D3','TB1','TB2','TB3','MB'].includes(c));
+      const stations=await Promise.all(validCodes.map(async c=>(await tx.get(stationRef(c))).data()));
+      const candidates=stations.filter((st):st is DocumentData=>!!st&&st.status!=='Maintenance'&&['Engine Dynamometer Bays','Power Train & Bench Stations'].includes(st.category)&&Array.isArray(st.compatibleGroups)&&st.compatibleGroups.includes(order.group));
+      const load=(c:string)=>queued.filter(q=>q.assignedStationCode===c).length;
+      candidates.sort((a,b)=>load(a.code)-load(b.code)||String(a.code).localeCompare(String(b.code)));
+      const station=candidates[0];if(!station)return 'exception';
+      const max=Math.max(0,...queued.filter(q=>q.assignedStationCode===station.code).map(q=>Number(q.queueOrder)||0));
+      if(max>=999)return 'exception';
+      tx.update(orderRef(joId),{assignedStation:station.name,assignedStationCode:station.code,queueOrder:max+1,workflowVersion:(order.workflowVersion??0)+1,updatedAt:serverTimestamp()});
+      return 'assigned';
+    });
+  }
+
+  // Atomically swap adjacent queue members. Stable queue keys are not the displayed rank.
+  async function moveQueue(input:{joId:string;otherId:string;stationCode:string;version:number;otherVersion:number;direction:-1|1;ordered:{id:string;version:number}[]}){
+    await runTransaction(db,async tx=>{
+      await authorized(tx,canDispatch);
+      if(input.joId===input.otherId)throw Error('Select a different queue member.');
+      const entries=await Promise.all(input.ordered.map(async r=>({id:r.id,version:r.version,data:(await tx.get(orderRef(r.id))).data()})));
+      if(entries.some(e=>!e.data||e.data.status!=='In Performance'||e.data.activeTest||e.data.assignedStationCode!==input.stationCode||(e.data.workflowVersion??0)!==e.version))throw Error('Queue changed. Review the current queue.');
+      const a=entries.findIndex(e=>e.id===input.joId),b=entries.findIndex(e=>e.id===input.otherId);
+      if(a<0||b!==a+input.direction||entries[a].version!==input.version||entries[b].version!==input.otherVersion)throw Error('Queue changed. Review the current queue.');
+      const first=entries[a],second=entries[b];const x=Number(first.data!.queueOrder),y=Number(second.data!.queueOrder);
+      const change=(e:typeof first,queueOrder:number)=>tx.update(orderRef(e.id),{queueOrder,workflowVersion:e.version+1,updatedAt:serverTimestamp()});
+      if(x!==y){change(first,y);change(second,x);}
+      else{if(entries.length>6)throw Error('Legacy duplicate queue keys: reorder after consolidating the waiting queue to six or fewer records.');
+        [entries[a],entries[b]]=[entries[b],entries[a]];entries.forEach((e,i)=>{if(e.data!.queueOrder!==i+1)change(e,i+1);});}
     });
   }
 
@@ -385,5 +434,5 @@ export function createWorkflow(db: Firestore, uid: string) {
   function submitManual(input: GateSubmission & {testType:'GLT'|'Performance'; result:'GOOD'|'NG'}) {
     return submitTest(input,input.testType,{},input.result,[]);
   }
-  return { submitManual, submitDigital, createJobOrder, allocateWorkstation, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
+  return { submitManual, submitDigital, createJobOrder, allocateWorkstation, autoAllocate, moveQueue, submitGltInspection, submitPerformanceTest, startTest, authorizeRetest, initializeMasterData };
 }

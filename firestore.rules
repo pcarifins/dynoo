@@ -254,6 +254,16 @@ service cloud.firestore {
           ['Engine Dynamometer Bays', 'Power Train & Bench Stations']);
     }
 
+    function autoDispatch(before, after, profile) {
+      let product = get(/databases/$(database)/documents/catalogProducts/$(before.productId)).data;
+      return before.get('compatibilityRequired', false) == true && before.gltStatus == 'GOOD' &&
+        before.get('assignedStationCode',null) == null && before.get('assignedStation',null) == null &&
+        (before.group == 'Engine' ? 'GLT-E' in profile.stationCodes : 'GLT-PT' in profile.stationCodes) &&
+        matchesProduct(before, product) && product.active == true &&
+        (product.compGroup == 'Engine' ? exists(/databases/$(database)/documents/roomApprovals/$(before.productId)) : product.compGroup == 'PT-PPM') &&
+        dispatch(before,after);
+    }
+
     function started(before, after, profile) {
       let run = after.activeTest;
       let glt = run.testType == 'GLT';
@@ -343,7 +353,7 @@ service cloud.firestore {
       return validProfile(profile) &&
         (profile.role == 'operator'
           ? (before.get('activeTest', null) == null
-              ? started(before, after, profile)
+              ? (started(before, after, profile) || autoDispatch(before,after,profile))
               : text(attemptId, 1, 128) && attemptId != before.get('lastAttemptId', null) &&
                 linkedAttemptTransition(joId, before, after, profile.displayName))
           : profile.role in ['supervisor', 'admin'] &&
@@ -474,7 +484,7 @@ service cloud.firestore {
           !('inspectionMode' in data) && data.measurements is map && data.measurements.size() > 0 && data.measurements.size() <= 150 &&
         data.failedParameters is list && data.failedParameters.size() <= 150 && text(data.notes, 0, 4000) &&
         ((data.overallResult == 'GOOD' && data.failedParameters.size() == 0) ||
-         (data.overallResult == 'NG' && data.failedParameters.size() > 0 &&
+         (data.overallResult == 'NG' && data.failedParameters.size() > 0 && (!('sheetRevisionId' in data) || text(data.notes,1,4000)) &&
            (data.measurements.keys().hasAll(data.failedParameters) ||
              (data.testType == 'Performance' && data.failedParameters == ['Operator review'] && text(data.notes, 1, 4000))))) &&
         (before.get('productId', null) != null

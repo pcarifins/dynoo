@@ -290,6 +290,7 @@ try {
   const fields = digital.getByRole('group').filter({has:digital.getByRole('button',{name:'GOOD',exact:true})});
   for(let index=0;index<await fields.count();index++)await fields.nth(index).getByRole('button',{name:'GOOD',exact:true}).click();
   await digital.getByText('Judgment · GOOD').waitFor();
+  operatorPage.once('dialog',d=>d.accept());
   await digital.getByRole('button', { name: 'Submit GOOD',exact:true }).click();
   console.log('PASS product-selected GLT evaluates and submits the pinned digital checksheet');
   await adminPage.getByRole('row').filter({ hasText: orderId }).getByText('In Performance', { exact: true }).waitFor();
@@ -301,7 +302,7 @@ try {
   const stationSelect = adminPage.getByRole('combobox', { name: `Workstation for ${orderId}` });
   await stationSelect.locator('option[value="D1"]').waitFor({state:'attached'});
   await stationSelect.selectOption('D1');
-  await adminPage.getByLabel('Queue for '+orderId,{exact:true}).fill('3');
+  await adminPage.getByLabel('Queue for '+orderId,{exact:true}).waitFor();
   await stationSelect.locator('..').getByRole('button', { name: 'Assign', exact: true }).click();
   await adminPage.getByText('Dyno 1', { exact: true }).first().waitFor();
   const qm=await provision('qaMaster');

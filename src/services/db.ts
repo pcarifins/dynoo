@@ -160,14 +160,16 @@ function trackWrite<Params extends unknown[], Result>(
 
 export const createJobOrder = trackWrite((service, input: Parameters<Workflow['createJobOrder']>[0]) => service.createJobOrder(input));
 export const allocateWorkstation = trackWrite((service, input: Parameters<Workflow['allocateWorkstation']>[0]) => service.allocateWorkstation(input));
+export const autoAllocate = trackWrite((service, id:string) => service.autoAllocate(id));
+export const moveQueue = trackWrite((service, input: Parameters<Workflow['moveQueue']>[0]) => service.moveQueue(input));
 export const submitGltInspection = trackWrite((service, input: Parameters<Workflow['submitGltInspection']>[0]) => service.submitGltInspection(input));
 export const submitPerformanceTest = trackWrite((service, input: Parameters<Workflow['submitPerformanceTest']>[0]) => service.submitPerformanceTest(input));
 export const startTest = trackWrite((service, input: Parameters<Workflow['startTest']>[0]) => service.startTest(input));
 export const authorizeRetest = trackWrite((service, input: Parameters<Workflow['authorizeRetest']>[0]) => service.authorizeRetest(input));
 export const initializeMasterData = trackWrite((service) => service.initializeMasterData());
 
-export const submitManual = trackWrite((service, input: Parameters<Workflow['submitManual']>[0]) => service.submitManual(input));
-export const submitDigital = trackWrite((service, input: Parameters<Workflow['submitDigital']>[0]) => service.submitDigital(input));
+export const submitManual = trackWrite(async (service, input: Parameters<Workflow['submitManual']>[0]) => {await service.submitManual(input);if(input.testType==='GLT'&&input.result==='GOOD')try{await service.autoAllocate(input.joId);}catch(cause){console.warn('GLT committed; automatic assignment pending',cause);}});
+export const submitDigital = trackWrite(async (service, input: Parameters<Workflow['submitDigital']>[0]) => {await service.submitDigital(input);if(input.testType==='GLT')try{await service.autoAllocate(input.joId);}catch(cause){console.warn('GLT committed; automatic assignment pending',cause);}});
 
 // Explicit, bounded server query for the selected calendar period, independent of the recent-history feed.
 export async function loadPipelinePeriod(scope:OrderScope,fromMs:number,toMs:number,field:'receiveDate'|'completedAt'){

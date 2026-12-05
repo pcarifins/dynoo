@@ -1,5 +1,6 @@
 import { Gauge, Clock, AlertTriangle, Plus } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
+import {stationQueue} from '../services/queue';
 import { LiveElapsed } from './ProcessTiming';
 
 export function PerformanceWorkspace({station, stations, jobs, uid, ready, busy, locked, onStation, onReceive, onRun, onDetail}:{
@@ -12,8 +13,7 @@ export function PerformanceWorkspace({station, stations, jobs, uid, ready, busy,
   const scope=jobs.filter(j=>j.assignedStationCode===station.code&&
     (j.route==='Direct Cylinder'?station.code==='TB-CYL':j.gltStatus==='GOOD'&&station.compatibleGroups.includes(j.group)));
   const active=scope.filter(j=>j.activeTest?.stationCode===station.code&&j.activeTest.testType==='Performance');
-  const queue=scope.filter(j=>j.status==='In Performance'&&!j.activeTest)
-    .sort((a,b)=>a.queueOrder-b.queueOrder||(Date.parse(a.receiveDate)||0)-(Date.parse(b.receiveDate)||0));
+  const queue=stationQueue(scope,station.code);
   const mri=scope.filter(j=>['Retest Review','MRI Review'].includes(j.status)&&j.performanceStatus==='NG');
   const canStart=authorized&&ready&&!busy&&station.status!=='Maintenance'&&!active.length&&!station.activeJoId;
   return <section aria-label="Performance workspace" className="space-y-4">
@@ -43,7 +43,7 @@ export function PerformanceWorkspace({station, stations, jobs, uid, ready, busy,
       <h2 className="font-bold">My Workbench Queue</h2>
       {!queue.length&&<p className="text-sm text-slate-500">No assigned job orders waiting for testing.</p>}
       {queue.map(j=><div key={j.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
-        <div><b>{j.joNumber}</b><p className="text-sm">{j.model} · {j.componentName}</p><p className="text-xs text-slate-600">Queue #{j.queueOrder} · {j.priority}{j.retest?' · Retest':''}</p></div>
+        <div><b>{j.joNumber}</b><p className="text-sm">{j.model} · {j.componentName}</p><p className="text-xs text-slate-600">Queue #{queue.findIndex(row=>row.id===j.id)+1} · {j.priority}{j.retest?' · Retest':''}</p></div>
         <div className="text-amber-800"><p className="text-xs">{j.retest?'Since retest approval':j.route==='Direct Cylinder'?'Waiting since receipt':'Waiting since GLT GOOD'}</p><strong className="tabular-nums"><LiveElapsed since={j.retest?.authorizedAt??(j.route==='Direct Cylinder'?j.receivedAt:j.gltGoodAt)} pending={j.pendingTiming}/></strong></div>
         <button type="button" disabled={!canStart||!!j.pendingTiming} onClick={()=>onRun(j)} className="rounded-lg bg-[#142e50] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40">Start Testing</button>
       </div>)}

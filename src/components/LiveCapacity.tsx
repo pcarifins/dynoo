@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import type {JobOrder,Workstation} from '../types';
+import {stationQueue} from '../services/queue';
 import {useServerNow,LiveElapsed} from './ProcessTiming';
 import {formatFirestoreTimestamp} from '../services/db';
 
@@ -53,7 +54,7 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
   const cards=codes.map(code=>{
     const station=workstations.find(s=>s.code===code);
     const running=jobOrders.filter(j=>j.activeTest?.stationCode===code);
-    const queue=jobOrders.filter(j=>j.status==='In Performance' && !j.activeTest && j.assignedStationCode===code).sort((a,b)=>a.queueOrder-b.queueOrder);
+    const queue=stationQueue(jobOrders,code);
     const sharedQueue=station && code.startsWith('GLT') ? jobOrders.filter(j=>j.status==='In GLT' && !j.activeTest && station.compatibleGroups.includes(j.group)) : [];
     const completed=jobOrders.filter(j=>j.status==='Done' && j.assignedStationCode===code && j.finalGoodAt && now!==undefined && witaDay(j.finalGoodAt.toMillis())===witaDay(now)).sort((a,b)=>b.finalGoodAt!.toMillis()-a.finalGoodAt!.toMillis())[0];
     const review=jobOrders.find(j=>['Retest Review','MRI Review'].includes(j.status) &&
