@@ -103,7 +103,7 @@ try {
   await page.getByRole('region',{name:'Active GLT'}).getByRole('button',{name:'Continue testing'}).click();
   const run=page.getByRole('dialog');
   await run.getByText('Loading checksheet…').waitFor({state:'hidden'});
-  const choices=run.locator('[role="group"]').filter({has:run.getByRole('button',{name:'GOOD',exact:true})});
+  const choices=run.locator('[role="group"]');
   for(let i=0;i<await choices.count();i++)await choices.nth(i).getByRole('button',{name:'GOOD',exact:true}).click();
   const paper=run.getByLabel('Approved paper checksheet completed');if(await paper.count())await paper.check();
   page.once('dialog',dialog=>dialog.accept());

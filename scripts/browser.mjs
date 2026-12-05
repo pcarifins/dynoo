@@ -287,7 +287,8 @@ try {
   const digital = operatorPage.getByRole('dialog');
   await digital.getByText(/template r1 · standard r2/).waitFor();
   await digital.getByText(/Required checks/).waitFor();
-  const fields = digital.locator('[role="group"]').filter({has:digital.getByRole('button',{name:'GOOD',exact:true})});
+  const fields = digital.locator('[role="group"]');
+  assert.ok(await fields.count()>0);
   for(let index=0;index<await fields.count();index++)await fields.nth(index).getByRole('button',{name:'GOOD',exact:true}).click();
   await digital.getByText('Judgment · GOOD').waitFor();
   operatorPage.once('dialog',d=>d.accept());

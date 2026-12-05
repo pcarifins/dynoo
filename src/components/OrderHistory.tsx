@@ -79,12 +79,12 @@ export function OrderHistory({ job, onClose }: { job: JobOrder; onClose: () => v
           {job.finalGoodAt && <div><dt>Final GOOD · WITA</dt><dd>{formatFirestoreTimestamp(job.finalGoodAt)}</dd></div>}
           {job.retest && <div><dt>Retest authorized · WITA</dt><dd>{formatFirestoreTimestamp(job.retest.authorizedAt)}</dd></div>}
         </dl>
-        {job.inspectionMode !== 'manual' && job.status === 'Done' && job.performanceStatus === 'GOOD' && !job.id.startsWith('UAT-')
+        {job.inspectionMode !== 'manual' && job.route!=='Direct Cylinder' && job.status === 'Done' && job.performanceStatus === 'GOOD' && !job.id.startsWith('UAT-')
           ? <button type="button" disabled={downloading} onClick={download}
             className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
             {downloading ? 'Verifying evidence…' : 'Download PDF'}
           </button>
-          : <p className="text-sm text-slate-600">Certificate unavailable · {job.inspectionMode === 'manual' ? 'Manual judgment has no digital measurement evidence.' : job.id.startsWith('UAT-')
+          : <p className="text-sm text-slate-600">Certificate unavailable · {job.inspectionMode === 'manual' ? 'Manual judgment has no digital measurement evidence.' : job.route==='Direct Cylinder'?'Direct Cylinder: use the saved inspection record below.':job.id.startsWith('UAT-')
             ? 'UAT order.' : 'A completed Performance GOOD order is required.'}</p>}
         {certificateError && <p role="alert" className="text-sm text-red-700">Certificate unavailable · {certificateError}</p>}
         {loading && <p role="status" className="text-sm">Loading test attempts…</p>}

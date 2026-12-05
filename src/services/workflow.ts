@@ -136,7 +136,7 @@ export function createWorkflow(db: Firestore, uid: string) {
           componentModel=product.modelName ?? product.component;
           if(direct)assignedStation=(await stationFor(tx,'TB-CYL','Engine','Performance')).name;
         }
-        if(!manual) for (const process of (direct?['Performance']:['GLT','Performance'])) {
+        if(!manual) for (const process of (direct?['Performance'] as const:['GLT','Performance'] as const)) {
           const binding = (await tx.get(doc(db, 'sheetBindings', bindingId(input.productId, process)))).data();
           if (!binding?.sheetId || binding.productId !== input.productId || binding.process !== process) {
             throw new Error(`Quality Engineering must publish the ${process} checksheet for this product before JO receiving.`);
