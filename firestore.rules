@@ -665,8 +665,8 @@ service cloud.firestore {
     // Separate immutable, size-capped evidence. No photo blobs in analytics attempt queries.
     // Approval is a separate, immutable review of an already committed attempt.
     match /inspectionApprovals/{id} {
-      allow get: if activeStaff() && (!stagingDevice() || !testOrder(resource.data.joId)) &&
-        (!testStaff() || (testOrder(resource.data.joId) && uatEnabled()));
+      allow get: if activeStaff() && (!stagingDevice() || !testOrder(get(attemptPath(id)).data.joId)) &&
+        (!testStaff() || (testOrder(get(attemptPath(id)).data.joId) && uatEnabled()));
       allow create: if roleIn(['supervisor']) && canWriteOrder(request.resource.data.joId) &&
         request.resource.data.keys().hasOnly(['attemptId','joId','approvedByUid','approvedBy','approvedAt']) &&
         request.resource.data.attemptId == id && request.resource.data.approvedByUid == request.auth.uid &&
