@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Search, ArrowUpDown, ChevronUp, ChevronDown, Download } from 'lucide-react';
 import { LiveElapsed } from './ProcessTiming';
 import { durationBetween, formatDuration } from '../services/leadTime';
 import { JobOrder } from '../types';
-import { formatFirestoreTimestamp, findJobOrder } from '../services/db';
+import { formatFirestoreTimestamp, findJobOrder, loadPipelinePeriod } from '../services/db';
 
+import { witaRange,witaDay } from '../services/kpi';
 import { inScope, type OrderScope } from '../services/operationalQueries';
 interface JoPipelineViewProps {
   scope: OrderScope;
@@ -26,6 +27,19 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   const [productFilter, setProductFilter] = useState<'All' | 'Engine' | 'Power Train'>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'In GLT' | 'In Performance' | 'Done' | 'Retest Review'>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [from,setFrom]=useState('');const [to,setTo]=useState('');const [dateField,setDateField]=useState<'receiveDate'|'completedAt'>('receiveDate');
+  const [period,setPeriod]=useState<{from:string;to:string;field:'receiveDate'|'completedAt';rows?:JobOrder[];partial?:boolean}>();
+  const [dateBusy,setDateBusy]=useState(false);const [dateError,setDateError]=useState('');const dateRequest=useRef(0);
+  async function applyDates(a=from,b=to){
+    const req=++dateRequest.current;setDateError('');setDateBusy(true);setPeriod(undefined);
+    try{const range=witaRange(a,b);const result=allowLookup?await loadPipelinePeriod(scope,range.fromMs,range.toMs,dateField):undefined;
+      if(req===dateRequest.current)setPeriod({from:a,to:b,field:dateField,...result});
+    }catch(cause){if(req===dateRequest.current)setDateError(cause instanceof Error?cause.message:String(cause));}
+    finally{if(req===dateRequest.current)setDateBusy(false);}
+  }
+  function clearDates(){dateRequest.current++;setFrom('');setTo('');setPeriod(undefined);setDateError('');setDateBusy(false);}
+  const sourceRows=period?.rows??jobOrders;
+  const dateRows=period?sourceRows.filter(j=>{const d=period.field==='receiveDate'?j.receiveDate:j.completedAt;const n=Date.parse(d??'');return Number.isFinite(n)&&witaDay(n)>=period.from&&witaDay(n)<=period.to;}):sourceRows;
 
   const [lookupError, setLookupError] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
@@ -46,13 +60,13 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
   }
 
   // Counters
-  const allCount = jobOrders.length;
-  const inGltCount = jobOrders.filter((j) => j.status === 'In GLT').length;
-  const inPerfCount = jobOrders.filter((j) => j.status === 'In Performance').length;
-  const closedCount = jobOrders.filter((j) => j.status === 'Done').length;
-  const reviewCount = jobOrders.filter((j) => ['MRI Review', 'Retest Review'].includes(j.status)).length;
+  const allCount = dateRows.length;
+  const inGltCount = dateRows.filter((j) => j.status === 'In GLT').length;
+  const inPerfCount = dateRows.filter((j) => j.status === 'In Performance').length;
+  const closedCount = dateRows.filter((j) => j.status === 'Done').length;
+  const reviewCount = dateRows.filter((j) => ['MRI Review', 'Retest Review'].includes(j.status)).length;
 
-  const filteredJobs = jobOrders.filter((jo) => {
+  const filteredJobs = dateRows.filter((jo) => {
     if (productFilter !== 'All' && jo.group !== productFilter) return false;
 
     if (statusFilter === 'In GLT' && jo.status !== 'In GLT') return false;
@@ -77,7 +91,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
     const header=['JO','Group','Component','Model','Serial number','Customer','Assembler','Status','GLT','Performance','Station','Queue','Priority','Received WITA','Completed WITA','Lead time hours'];
     const rows=filteredJobs.map(j=>[j.joNumber,j.route==='Direct Cylinder'?'Cylinder':j.group,j.componentName,j.model,j.serialNumber,j.customer,j.assembler,j.status,j.gltStatus,j.performanceStatus,j.assignedStationCode,j.queueOrder,j.priority,formatFirestoreTimestamp(j.receivedAt),formatFirestoreTimestamp(j.finalGoodAt),j.receivedAt&&j.finalGoodAt&&j.finalGoodAt.toMillis()>=j.receivedAt.toMillis()?((j.finalGoodAt.toMillis()-j.receivedAt.toMillis())/3600000).toFixed(3):'']);
     const blob=new Blob(['\ufeff'+[header,...rows].map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
-    const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='DynoDyn-JO-Pipeline.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=period?'DynoDyn-JO-'+period.from+'_'+period.to+'.csv':'DynoDyn-JO-Pipeline.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return (
     <div className="space-y-6">
@@ -205,8 +219,9 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
 
       </div>
 
+      <section className="rounded-lg border bg-white p-3 space-y-2"><div className="flex flex-wrap items-end gap-2 text-sm"><label>Date basis<select className="block rounded border p-2" value={dateField} onChange={e=>{setDateField(e.target.value as typeof dateField);setPeriod(undefined);}}><option value="receiveDate">Receive date</option><option value="completedAt">Completed date</option></select></label><label>From date<input className="block rounded border p-2" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To date<input className="block rounded border p-2" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button type="button" disabled={!from||!to||dateBusy} onClick={()=>void applyDates()} className="rounded bg-[#142e50] text-white px-3 py-2 disabled:opacity-40">Apply dates</button><button type="button" onClick={()=>{const d=witaDay(Date.now());setFrom(d);setTo(d);void applyDates(d,d);}} disabled={dateBusy} className="rounded border px-3 py-2">Today</button><button type="button" onClick={clearDates} className="rounded border px-3 py-2">Clear dates</button></div><p className="text-xs text-slate-500">WITA · inclusive dates. {period?period.from+' to '+period.to: 'Live queue and recent history.'} {!allowLookup?'Station-scoped loaded records only.':''}</p>{dateBusy&&<p role="status">Loading period…</p>}{dateError&&<p role="alert" className="text-red-700">{dateError}</p>}{period?.partial&&<p role="alert" className="text-amber-800">Period reached the query cap. Narrow dates before exporting.</p>}</section>
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <button type="button" onClick={downloadVisible} disabled={!filteredJobs.length} className="flex items-center gap-2 rounded-md border px-3 py-2 font-semibold disabled:opacity-50"><Download className="h-4 w-4"/>Download CSV ({filteredJobs.length})</button><span className="text-xs text-slate-500">Visible filtered rows only · current workspace scope</span>
+        <button type="button" onClick={downloadVisible} disabled={!filteredJobs.length||dateBusy||!!dateError||!!period?.partial} className="flex items-center gap-2 rounded-md border px-3 py-2 font-semibold disabled:opacity-50"><Download className="h-4 w-4"/>Download CSV ({filteredJobs.length})</button><span className="text-xs text-slate-500">Visible filtered rows only · current workspace scope</span>
         {onOpenNewJo && <button type="button" onClick={onOpenNewJo}
           className="rounded-md bg-slate-900 px-3 py-2 font-semibold text-white">Receive New JO</button>}
         <button type="button" className="underline disabled:opacity-50" disabled={!searchQuery.trim() || lookingUp} onClick={lookup}>

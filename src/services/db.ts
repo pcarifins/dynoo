@@ -1,6 +1,6 @@
 import { inScope, type OrderScope, operationalSlices } from './operationalQueries';
 import {
-  collection, doc, documentId, getDocFromServer, limit, onSnapshot, orderBy, query, Timestamp, where,
+  collection, doc, documentId, getDocFromServer, getDocsFromServer, limit, onSnapshot, orderBy, query, startAfter, Timestamp, where,
   type QueryConstraint, type QuerySnapshot, type DocumentData, type Firestore, type Query, type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import type { ChecksheetTemplate, JobOrder, TestingAttempt, Workstation } from '../types';
@@ -168,3 +168,17 @@ export const initializeMasterData = trackWrite((service) => service.initializeMa
 
 export const submitManual = trackWrite((service, input: Parameters<Workflow['submitManual']>[0]) => service.submitManual(input));
 export const submitDigital = trackWrite((service, input: Parameters<Workflow['submitDigital']>[0]) => service.submitDigital(input));
+
+// Explicit, bounded server query for the selected calendar period, independent of the recent-history feed.
+export async function loadPipelinePeriod(scope:OrderScope,fromMs:number,toMs:number,field:'receiveDate'|'completedAt'){
+  const {db}=getFirebase();const jobs=collection(db,'jobOrders');const size=100,maxPages=10;
+  const constraints=[where(field,'>=',Timestamp.fromMillis(fromMs)),where(field,'<',Timestamp.fromMillis(toMs)),orderBy(field,'desc'),...(scope==='manual'?[orderBy('joNumber','desc')]:[]),orderBy(documentId(),'desc')];
+  const requests=operationalSlices(jobs,scope==='manual'?'joNumber':documentId(),constraints,scope);
+  const all=await Promise.all(requests.map(async request=>{
+    const rows:JobOrder[]=[];let cursor:QueryDocumentSnapshot|undefined;
+    for(let i=0;i<maxPages;i++){const snap=await getDocsFromServer(query(request,...(cursor?[startAfter(cursor)]:[]),limit(size)));
+      rows.push(...snap.docs.map(d=>readJob(d.id,d.data())));if(snap.size<size)return {rows,partial:false};cursor=snap.docs[snap.size-1];}
+    return {rows,partial:true};
+  }));
+  return {rows:[...new Map(all.flatMap(v=>v.rows).map(j=>[j.id,j])).values()],partial:all.some(v=>v.partial)};
+}

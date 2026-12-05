@@ -379,8 +379,8 @@ try {
   await supervisorPage.getByText('Dispatch suggestion',{exact:true}).waitFor();
   await supervisorNav.getByRole('button',{name:'Analytics',exact:true}).click();
   await supervisorPage.getByRole('heading',{name:'Monthly Performance'}).waitFor();
-  await supervisorPage.getByRole('button',{name:'AI suggestion',exact:true}).click();
-  await supervisorPage.getByRole('heading',{name:'Quick insights'}).waitFor();
+  await supervisorPage.getByRole('button',{name:'AI Summary',exact:true}).click();
+  await supervisorPage.getByRole('heading',{name:'AI Summary · selected month and filters'}).waitFor();
   await supervisorNav.getByRole('button',{name:'Dashboard',exact:true}).click();
   await spvWorkspace.waitFor();
   await spvWorkspace.getByRole('button',{name:'Live Capacity / Fullscreen'}).click();
