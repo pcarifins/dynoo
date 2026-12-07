@@ -46,7 +46,7 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
     else if (station?.status==='Testing') status='Testing';
     else if (station?.status==='Idle' && !station.activeJoId) status='Available';
     const lane=groups.find(g=>g.codes.includes(code))!.key;
-    return {code,lane,station,status,job:running[0]??review??queue[0]??sharedQueue[0],queue,sharedQueue};
+    return {code,lane,station,status,job:running[0]??review??queue[0]??sharedQueue[0],running,queue,sharedQueue};
   });
   const active=jobOrders.filter(j=>!!j.activeTest).length;
   const waiting=jobOrders.filter(j=>!j.activeTest&&(j.status==='In GLT'||j.status==='In Performance')).length;
@@ -70,11 +70,12 @@ export function LiveCapacity({scope,jobOrders,workstations,connection,lastSync,e
       {['All','GLT Gates','Engine & Cylinder','Power Train'].map(name=><option key={name}>{name}</option>)}</select></label>}
     <div className="capacity-grid" data-group={full?'All':group}>{groups.filter(g=>full||group==='All'||group===g.key).map(g=><section key={g.key} aria-label={g.label} className="capacity-lane" data-lane={g.key}>
       <h2 className="capacity-lane-heading">{g.label}</h2>
-      <div className="capacity-lane-cards">{cards.filter(c=>c.lane===g.key).map(({code,station,status,job,queue,sharedQueue})=><article key={code} aria-label={code} style={{borderTopColor:colors[status]}}>
+      <div className="capacity-lane-cards">{cards.filter(c=>c.lane===g.key).map(({code,station,status,job,running,queue,sharedQueue})=><article key={code} aria-label={code} style={{borderTopColor:colors[status]}}>
       <h2>{!full && station && onStation ? <button onClick={()=>onStation(station)}>{code}</button>:code}</h2><p>{station?.name??'Station unconfirmed'}</p>
       <strong className="capacity-status" style={{color:light?({Available:'#475569',Waiting:'#92400e',Testing:'#1d4ed8','NG / retest':'#be123c',Maintenance:'#92400e',Stale:'#c2410c',Unconfirmed:'#c2410c'} as Record<string,string>)[status]:colors[status]}}>{status==='Unconfirmed'?'No observed run · unconfirmed':status}{status==='Testing'&&job?.activeTest&&<RunningIcon/>}</strong>
       {job && (job.activeTest||status==='NG / retest')&&<><h3>{!full && onOrder?<button onClick={()=>onOrder(job)}>{job.joNumber}</button>:job.joNumber}</h3><p>{job.model} · {job.componentName}</p></>}
       {job?.activeTest && <><b className="capacity-timer">{status==='Stale' && 'Estimate · '}{estimate && job.activeTest.startedAt ? Math.max(0,Math.floor((estimate-job.activeTest.startedAt.toMillis())/1000))+' s' : <LiveElapsed since={job.activeTest.startedAt} pending={job.pendingTiming}/>}</b><p>Started {formatFirestoreTimestamp(job.activeTest.startedAt)} WITA</p></>}
+      {running.length>1&&<div className="capacity-queue"><footer>{running.length} active GLT JO</footer><ol className="capacity-queue-list">{running.slice(1,full?3:6).map(entry=><li key={entry.id}><div>{!full&&onOrder?<button onClick={()=>onOrder(entry)}>{entry.joNumber}</button>:<b>{entry.joNumber}</b>}<small><LiveElapsed since={entry.activeTest?.startedAt} pending={entry.pendingTiming}/></small></div></li>)}</ol>{running.length>(full?3:6)&&<small>+{running.length-(full?3:6)} active JO</small>}</div>}
       <div className="capacity-queue"><footer>{station?'Queue JO · '+(queue.length+sharedQueue.length):'Queue unknown'}</footer>
         <ol className="capacity-queue-list">{[...queue,...sharedQueue].slice(0,full?2:5).map((entry,i)=><li key={entry.id}><span className="capacity-rank">{i+1}</span><div>{!full&&onOrder?<button title={entry.componentName} onClick={()=>onOrder(entry)}>{entry.joNumber}</button>:<b>{entry.joNumber}</b>}<small title={entry.componentName}>{entry.model} · {entry.componentName}</small></div></li>)}</ol>
         {queue.length+sharedQueue.length>(full?2:5)&&<small>+{queue.length+sharedQueue.length-(full?2:5)} more JO</small>}

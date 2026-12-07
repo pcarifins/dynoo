@@ -281,7 +281,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                 </th>
                 <th className="py-3.5 px-3 font-normal">
                   <div className="flex items-center gap-1">
-                    <span>Assembly Date</span>
+                    <span>Finish Assembly</span>
                     <span className="text-slate-400 text-[10px]">⇅</span>
                   </div>
                 </th>
@@ -383,7 +383,7 @@ export const JoPipelineView: React.FC<JoPipelineViewProps> = ({
                       {jo.assembler}
                     </td>
 
-                    {/* Assembly Date */}
+                    {/* Finish Assembly */}
                     <td className="py-3.5 px-3 text-slate-700">
                       {formatFirestoreTimestamp(jo.assemblyDate)}
                     </td>

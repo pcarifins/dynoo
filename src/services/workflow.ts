@@ -124,10 +124,10 @@ export function createWorkflow(db: Firestore, uid: string) {
       }
       if (!manual && !input.serialNumber.trim()) throw new Error('Serial number required.');
       const governed=!!input.productId;
-      const assembly = input.assemblyDate ? new Date(input.assemblyDate+'T00:00:00+08:00') : undefined;
-      if(assembly && (!Number.isFinite(assembly.getTime()) || new Date(assembly.getTime()+28800000).toISOString().slice(0,10)!==input.assemblyDate || assembly.getTime()>Date.now())) {
-        throw new Error('Enter an actual assembly date in WITA.');
-      }
+      // Preserve the historical assemblyDate field; new receiving records include time.
+      const finish=input.assemblyDate && (/^\d{4}-\d{2}-\d{2}$/.test(input.assemblyDate)?input.assemblyDate+'T00:00':input.assemblyDate);
+      const assembly=finish?new Date(finish+':00+08:00'):undefined;
+      if(assembly&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(finish!)||!Number.isFinite(assembly.getTime())||new Date(assembly.getTime()+28800000).toISOString().slice(0,16)!==finish||assembly.getTime()>Date.now()))throw new Error('Enter the actual Finish Assembly date and time in WITA.');
       if(direct && !governed)throw new Error('Cylinder receiving requires a registered product.');
       let componentModel:string|undefined;
       let assignedStation:string|null=null;
@@ -257,11 +257,11 @@ export function createWorkflow(db: Firestore, uid: string) {
         ? (await tx.get(doc(db, 'sheetBindings', bindingId(order.productId, input.testType)))).data()
         : undefined;
       if (order.productId && order.inspectionMode!=='manual' && !sheet?.sheetId) throw new Error('Quality Engineering must publish a checksheet for this product and process.');
-      const lock=occupancyRef(input.stationCode,input.joId);
-      if((await tx.get(lock)).exists())throw Error('Workstation already has an active test. Finish that JO first.');
+      const lock=glt?undefined:occupancyRef(input.stationCode,input.joId);
+      if(lock&&(await tx.get(lock)).exists())throw Error('Workstation already has an active test. Finish that JO first.');
       const count = glt ? 'gltAttempts' : 'performanceAttempts';
       const first = glt ? 'firstGltStartedAt' : 'firstPerformanceStartedAt';
-      tx.set(lock,{joId:input.joId,stationCode:input.stationCode,operatorUid:uid,startedAt:serverTimestamp()});
+      if(lock)tx.set(lock,{joId:input.joId,stationCode:input.stationCode,operatorUid:uid,startedAt:serverTimestamp()});
       tx.update(orderRef(input.joId), {
         activeTest: { testType: input.testType, startedAt: serverTimestamp(), operatorUid: uid, stationCode: station.code,
           ...(sheet ? { sheetRevisionId: sheet.sheetId } : {}) },
@@ -318,8 +318,9 @@ export function createWorkflow(db: Firestore, uid: string) {
       }
 
       const lock=occupancyRef(input.stationCode,input.joId);
+      // Legacy GLT locks may be left by a pre-cutover client; only the owning JO can remove one.
       const occupancy=(await tx.get(lock)).data();
-      if(occupancy&&(occupancy.joId!==input.joId||occupancy.operatorUid!==uid))throw Error('Workstation occupancy does not match this active test. Contact your supervisor.');
+      if(!glt&&occupancy&&(occupancy.joId!==input.joId||occupancy.operatorUid!==uid))throw Error('Workstation occupancy does not match this active test. Contact your supervisor.');
       const attemptCount = glt ? 'gltAttempts' : 'performanceAttempts';
       const attemptNumber = (order[attemptCount] ?? 0) + 1;
       const failed = overallResult === 'NG';
@@ -328,7 +329,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       const photo=input.photoEvidence;
       if(photo&&(!failed||photo.length>120000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)))throw new Error('Invalid NG photo evidence.');
       const failures = failed && failedParameters.length === 0 ? ['Operator review'] : failedParameters;
-      if(occupancy)tx.delete(lock);
+      if(occupancy?.joId===input.joId&&occupancy.operatorUid===uid)tx.delete(lock);
       tx.set(attempt, {
         id: attempt.id, joId: input.joId, joNumber: order.joNumber, testType, attemptNumber,
         stationCode: station.code, stationName: station.name, operatorUid: uid, operator: staff.displayName,
@@ -397,7 +398,7 @@ export function createWorkflow(db: Firestore, uid: string) {
     const correctiveAction = input.correctiveAction.trim();
     if (!correctiveAction) throw new Error('A corrective action is required.');
     await runTransaction(db, async (tx) => {
-      const staff = await authorized(tx, canDispatch);
+      const staff = await authorized(tx, [...canDispatch,'operator']);
       const ref = orderRef(input.joId);
       const order = (await tx.get(ref)).data();
       if (!order || !['Retest Review', 'MRI Review'].includes(order.status) || !order.lastAttemptId ||
@@ -407,6 +408,7 @@ export function createWorkflow(db: Firestore, uid: string) {
       if (!previous || previous.joId !== input.joId || previous.overallResult !== 'NG') {
         throw new Error('The failed attempt could not be verified.');
       }
+      if(staff.role==='operator'&&(!staff.stationCodes.includes(previous.stationCode)||(previous.testType==='Performance'&&order.assignedStationCode!==previous.stationCode)))throw Error('Only the responsible workstation can confirm this retest.');
       tx.update(ref, {
         ...(previous.testType === 'GLT'
           ? { status: 'In GLT', gltStatus: 'Pending' }

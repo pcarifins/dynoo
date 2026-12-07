@@ -282,7 +282,7 @@ try {
   await operatorPage.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
   await operatorPage.getByPlaceholder(/241000/).fill(orderId);
   await operatorPage.getByPlaceholder('e.g. SAA12V140E-3-10842').fill('BROWSER-SERIAL-1');
-  await operatorPage.getByLabel('Actual assembly date (WITA)').fill('2020-01-01');
+  await operatorPage.getByLabel('Finish Assembly (WITA)').fill('2020-01-01T14:35');
   await operatorPage.getByRole('button', { name: 'Register Job Order' }).click();
   await operatorPage.getByRole('button', { name: orderId, exact: true }).waitFor();
 

@@ -10,13 +10,14 @@ export function RetestReview({ jobs,onDetail }: { jobs: JobOrder[];onDetail?:(jo
   </section>;
 }
 
-function RetestForm({ job,onDetail }: { job: JobOrder;onDetail?:(job:JobOrder)=>void }) {
+export function RetestForm({ job,onDetail,disabled=false }: { job: JobOrder;onDetail?:(job:JobOrder)=>void;disabled?:boolean }) {
   const [action, setAction] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   return <form className="space-y-2 rounded-lg border border-slate-200 bg-white p-4" onSubmit={async (event) => {
     event.preventDefault();
+    if(disabled||busy)return;
     setBusy(true);
     setError('');
     try {
@@ -33,7 +34,7 @@ function RetestForm({ job,onDetail }: { job: JobOrder;onDetail?:(job:JobOrder)=>
       <textarea className="mt-1 block w-full rounded-md border border-slate-300 p-2" required maxLength={4000}
         value={action} onChange={(event) => setAction(event.target.value)} />
     </label>
-    <button type="submit" disabled={busy || !action.trim()} className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50">Authorize retest</button>
+    <button type="submit" disabled={disabled || busy || !action.trim()} className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50">Confirm retest</button>
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </form>;
 }

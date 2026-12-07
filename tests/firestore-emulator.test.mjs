@@ -248,12 +248,10 @@ test('twenty separately authenticated clients race one JO and one test attempt',
   assert.equal((await job(id)).status,'In Performance');
   const distinct=await Promise.all(racers.map((r,i)=>r.workflow.createJobOrder(registration(idFor('STATION-'+i)))));
   const stationRaces=await Promise.allSettled(racers.map((r,i)=>startGlt(distinct[i],0,r)));
-  assert.equal(stationRaces.filter(r=>r.status==='fulfilled').length,1);
-  const winnerIndex=stationRaces.findIndex(r=>r.status==='fulfilled');
-  const locked=await read(operator.db,'stationLocks','OPS-GLT-E');assert.equal(locked.joId,distinct[winnerIndex]);
-  await denied(deleteDoc(doc(racers[winnerIndex].db,'stationLocks','OPS-GLT-E')));
-  await racers[winnerIndex].workflow.submitGltInspection(glt(distinct[winnerIndex],1));
+  assert.equal(stationRaces.filter(r=>r.status==='fulfilled').length,20);
   assert.equal((await getDocFromServer(doc(operator.db,'stationLocks','OPS-GLT-E'))).exists(),false);
+  const parallelFinishes=await Promise.allSettled(racers.map((r,i)=>r.workflow.submitGltInspection(glt(distinct[i],1))));
+  assert.equal(parallelFinishes.filter(r=>r.status==='fulfilled').length,20);
 },90000);
 
 test('only a valid GLT transition and one immutable attempt survive a two-client race', async () => {
@@ -334,8 +332,8 @@ test('GLT NG, corrective action, and retry are timed without creating MRI docume
   assert.equal(failed.gltFinishDate, undefined);
   assert.equal((await getDocsFromServer(collection(admin.db, 'mriRecords'))).size, 0);
   const resolution = { joId: id, workflowVersion: 2, correctiveAction: 'Replaced seal' };
-  await assert.rejects(operator.workflow.authorizeRetest(resolution), /role/);
-  await supervisor.workflow.authorizeRetest(resolution);
+  await assert.rejects(dynoOperator.workflow.authorizeRetest(resolution), /responsible workstation/);
+  await operator.workflow.authorizeRetest(resolution);
   await assert.rejects(supervisor.workflow.authorizeRetest(resolution), /no longer/);
   await assert.rejects(startGlt(id, 0), /changed/);
   await startGlt(id, 3);
@@ -343,7 +341,7 @@ test('GLT NG, corrective action, and retry are timed without creating MRI docume
   const saved = await attempts(id);
   assert.deepEqual(saved.map((entry) => entry.attemptNumber).sort(), [1, 2]);
   const retest = saved.find((entry) => entry.attemptNumber === 2);
-  assert.equal(retest.retest.authorizedByUid, supervisor.uid);
+  assert.equal(retest.retest.authorizedByUid, operator.uid);
   assert.equal(retest.retest.correctiveAction, 'Replaced seal');
   assert.ok(retest.retest.previousFinishedAt.isEqual(failedAttempt.finishedAt));
   assert.ok(retest.startedAt.toMillis() >= retest.retest.authorizedAt.toMillis());
@@ -813,8 +811,8 @@ test('certificate reads completed approved first-pass and retest attempts with s
     await test('GLT', 'GLT-E', 0, gltRetest);
     if (gltRetest) {
       const correction = { joId: id, workflowVersion: 2, correctiveAction: 'Seal replaced during local verification' };
-      await assert.rejects(operator.workflow.authorizeRetest(correction), /role/);
-      await supervisor.workflow.authorizeRetest(correction);
+      await assert.rejects(dynoOperator.workflow.authorizeRetest(correction), /responsible workstation/);
+      await operator.workflow.authorizeRetest(correction);
       await test('GLT', 'GLT-E', 3);
     }
     const base = gltRetest ? 3 : 0;
@@ -822,7 +820,8 @@ test('certificate reads completed approved first-pass and retest attempts with s
     await test('Performance', 'D1', base + 3, retest);
     if (retest) {
       await assert.rejects(loadCertificateEvidence(admin.db, admin.uid, id), /completed/);
-      await supervisor.workflow.authorizeRetest({ joId: id, workflowVersion: base + 5, correctiveAction: 'Local retest verification' });
+      await assert.rejects(otherDyno.workflow.authorizeRetest({joId:id,workflowVersion:base+5,correctiveAction:'Wrong station'}),/responsible workstation/);
+      await dynoOperator.workflow.authorizeRetest({ joId: id, workflowVersion: base + 5, correctiveAction: 'Local retest verification' });
       await test('Performance', 'D1', base + 6);
     }
     const result = await loadCertificateEvidence(supervisor.db, supervisor.uid, id);

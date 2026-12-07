@@ -340,8 +340,8 @@ service cloud.firestore {
         ((before.get('productId', null) == null || before.get('inspectionMode','') == 'manual') ? run.get('sheetRevisionId', null) == null : pinned(run, before)) &&
         run.operatorUid == request.auth.uid && run.startedAt == request.time &&
         run.stationCode in profile.stationCodes &&
-        getAfter(occupancyPath(run.stationCode,joId)).data.joId == joId &&
-        getAfter(occupancyPath(run.stationCode,joId)).data.startedAt == request.time &&
+        (glt || (getAfter(occupancyPath(run.stationCode,joId)).data.joId == joId &&
+        getAfter(occupancyPath(run.stationCode,joId)).data.startedAt == request.time)) &&
         (before.get(count, 0) == 0 ? after[marker] == request.time : after.get(marker, null) == before.get(marker, null)) &&
         ((glt && before.status == 'In GLT' && before.gltStatus == 'Pending' &&
           validStation(run.stationCode, station(run.stationCode).name, before.group, ['GLT Inspection Gates'])) ||
@@ -389,7 +389,7 @@ service cloud.firestore {
       let attempt = getAfter(attemptPath(id)).data;
       return !exists(attemptPath(id)) &&
         attempt.id == id && attempt.joId == joId && attempt.operatorUid == request.auth.uid &&
-        gateOutcome(attempt, after) && !existsAfter(occupancyPath(attempt.stationCode,joId)) &&
+        gateOutcome(attempt, after) && (attempt.testType == 'GLT' || !existsAfter(occupancyPath(attempt.stationCode,joId))) &&
         ((attempt.testType == 'GLT' && gltTransition(before, after, attempt, name)) ||
          (attempt.testType == 'Performance' && performanceTransition(before, after, attempt, name)));
     }
@@ -398,6 +398,7 @@ service cloud.firestore {
       let attempt = get(attemptPath(before.lastAttemptId)).data;
       let approval = after.retest;
       return attempt.joId == joId && attempt.overallResult == 'NG' &&
+        (profile.role != 'operator' || (attempt.stationCode in profile.stationCodes && (attempt.testType == 'GLT' || before.assignedStationCode == attempt.stationCode))) &&
         (before.status != 'MRI Review' || before.get('openMriId', null) == before.lastAttemptId) &&
         before.get('activeTest', null) == null && before.get('retest', null) == null &&
         after.openMriId == null &&
@@ -420,10 +421,12 @@ service cloud.firestore {
       let attemptId = after.get('lastAttemptId', null);
       return validProfile(profile) &&
         (profile.role == 'operator'
-          ? (before.get('activeTest', null) == null
-              ? (after.get('activeTest',null) != null ? started(joId,before,after,profile) : autoDispatch(before,after,profile))
-              : text(attemptId, 1, 128) && attemptId != before.get('lastAttemptId', null) &&
-                linkedAttemptTransition(joId, before, after, profile.displayName))
+          ? (before.status in ['Retest Review','MRI Review']
+              ? text(before.get('lastAttemptId',null),1,128) && reopenForRetest(joId,before,after,profile)
+              : (before.get('activeTest', null) == null
+                ? (after.get('activeTest',null) != null ? started(joId,before,after,profile) : autoDispatch(before,after,profile))
+                : text(attemptId, 1, 128) && attemptId != before.get('lastAttemptId', null) &&
+                  linkedAttemptTransition(joId, before, after, profile.displayName)))
           : profile.role in ['supervisor', 'admin'] &&
             (before.status in ['Retest Review', 'MRI Review']
               ? text(before.get('lastAttemptId', null), 1, 128) && reopenForRetest(joId, before, after, profile)
@@ -702,7 +705,7 @@ service cloud.firestore {
       allow update: if workflowUser() && resource.data.status != 'Done' && canWriteOrder(id) && workflowAdvance() && updateOrder(id, staff());
     }
 
-    // One lock per physical workstation (UAT isolated from operational traffic).
+    // Performance stations retain exclusive occupancy. Legacy GLT clients may finish existing locks.
     match /stationLocks/{id} {
       allow get: if activeStaff() && (testStaff() ? id.matches('^UAT-.*') && uatEnabled() : id.matches('^OPS-.*'));
       allow create: if roleIn(['operator']) && request.resource.data.keys().hasOnly(['joId','stationCode','operatorUid','startedAt']) &&

@@ -1,5 +1,6 @@
 import {useEffect,useRef} from 'react';
 import {autoAllocate} from '../services/db';
+import {RetestForm} from './RetestReview';
 import { ClipboardCheck, Clock, AlertTriangle, Plus } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import { LiveElapsed } from './ProcessTiming';
@@ -17,7 +18,7 @@ export function GltWorkspace({station, stations, jobs, uid, ready, busy, locked,
   const mri=scope.filter(j=>['MRI Review','Retest Review'].includes(j.status)&&j.gltStatus==='NG');
   const attempted=useRef(new Set<string>());
   useEffect(()=>{if(!authorized||!ready||busy)return;const next=scope.find(j=>j.status==='In Performance'&&j.gltStatus==='GOOD'&&j.productId&&!j.assignedStationCode&&!attempted.current.has(j.id+':'+j.workflowVersion));if(next){attempted.current.add(next.id+':'+next.workflowVersion);void autoAllocate(next.id).catch(cause=>console.warn('Auto allocation pending',cause));}},[authorized,ready,busy,jobs,station.code]);
-  const canStart=authorized&&ready&&!busy&&station.status!=='Maintenance'&&!active.length&&!station.activeJoId;
+  const canStart=authorized&&ready&&!busy&&station.status!=='Maintenance';
   return <section aria-label="GLT workspace" className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">GLT Inspection Gate</p>
@@ -50,12 +51,9 @@ export function GltWorkspace({station, stations, jobs, uid, ready, busy, locked,
       </div>)}
     </section>
     <section aria-label="MRI-A review" className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
-      <h2 className="font-bold">MRI-A · Awaiting review</h2>
+      <h2 className="font-bold">MRI-A · Confirm corrective action</h2>
       {!mri.length&&<p className="text-sm text-slate-500">No GLT NG orders awaiting review.</p>}
-      {mri.map(j=><div key={j.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 p-3">
-        <div><b>{j.joNumber}</b><p className="text-sm">{j.model} · {j.componentName}</p></div>
-        <button type="button" className="rounded border px-3 py-2 text-sm" onClick={()=>onDetail(j)}>View MRI / JO detail</button>
-      </div>)}
+      {mri.map(j=><RetestForm key={j.id} job={j} onDetail={onDetail} disabled={!authorized||!ready||busy}/> )}
     </section>
   </section>;
 }

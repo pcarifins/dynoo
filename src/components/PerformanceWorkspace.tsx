@@ -1,6 +1,7 @@
 import { Gauge, Clock, AlertTriangle, Plus } from 'lucide-react';
 import type { JobOrder, Workstation } from '../types';
 import {stationQueue} from '../services/queue';
+import {RetestForm} from './RetestReview';
 import { LiveElapsed } from './ProcessTiming';
 
 export function PerformanceWorkspace({station, stations, jobs, uid, ready, busy, locked, onStation, onReceive, onReceiveRetest, onRun, onDetail}:{
@@ -50,12 +51,9 @@ export function PerformanceWorkspace({station, stations, jobs, uid, ready, busy,
       </div>)}
     </section>
     <section aria-label="MRI-B review" className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
-      <h2 className="font-bold">MRI-B · Awaiting review</h2>
+      <h2 className="font-bold">MRI-B · Confirm corrective action</h2>
       {!mri.length&&<p className="text-sm text-slate-500">No performance NG orders awaiting review.</p>}
-      {mri.map(j=><div key={j.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 p-3">
-        <div><b>{j.joNumber}</b><p className="text-sm">{j.model} · {j.componentName}</p></div>
-        <div className="flex flex-wrap gap-2 items-center"><span className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">Retest pending SPV</span><button type="button" className="rounded border px-3 py-2 text-sm" onClick={()=>onDetail(j)}>JO Detail</button></div>
-      </div>)}
+      {mri.map(j=><RetestForm key={j.id} job={j} onDetail={onDetail} disabled={!authorized||!ready||busy}/> )}
     </section>
   </section>;
 }

@@ -26,9 +26,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const [reason,setReason]=useState('');const [previousReference,setPreviousReference]=useState('');
   const [joNumber, setJoNumber] = useState('');
   const [model,setModel]=useState('');
-  const [search,setSearch]=useState('');
   const [serialNumber, setSerialNumber] = useState('');
-  const [priority, setPriority] = useState<'Normal' | 'Urgent'>('Normal');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -44,14 +42,13 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
   const family=direct?'CYL':fixedGroup==='Engine'?'ENG':'PT';
   const product = catalog.find((entry) => entry.id === productId && entry.unitModel===model);
   const models=[...new Set(catalog.map(p=>p.unitModel))].sort();
-  const filteredModels=models.filter(m=>!search||catalog.some(p=>p.unitModel===m&&(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase())));
   const checked=!!product&&bindingState?.id===product.id&&!bindingState.error;
   const useManual=core&&(!checked||!bindingState?.published);
   useEffect(()=>{let alive=true;setBindingState(undefined);if(!isOpen||!productId)return;const {db}=getFirebase();const processes=direct||independentRetest?['Performance'] as const:['GLT','Performance'] as const;Promise.all(processes.map(p=>getDocFromServer(doc(db,'sheetBindings',bindingId(productId,p))))).then(snapshots=>{if(alive)setBindingState({id:productId,published:snapshots.every((s,i)=>s.data()?.sheetId&&s.data()?.productId===productId&&s.data()?.process===processes[i])});},cause=>{if(alive)setBindingState({id:productId,published:false,error:String(cause.message??cause)});});return()=>{alive=false;};},[isOpen,productId,direct,independentRetest]);
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
-    setReady(false); setErrorMsg(''); setProductId(''); setModel(''); setSearch('');setAssembler('');
+    setReady(false); setErrorMsg(''); setProductId(''); setModel('');setAssembler('');
     const { db,auth } = getFirebase();
     const uid=auth.currentUser?.uid??'';
     Promise.all([listReceivingCatalog(db, 'catalogProducts',uid,catalogRefresh>0), listReceivingCatalog(db, 'catalogAssemblers',uid,catalogRefresh>0),
@@ -99,7 +96,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
         model: product.unitModel,
         assembler,
         serialNumber: serialNumber.trim(),
-        priority,
+        priority:'Normal',
       });
 
       setJoNumber('');
@@ -171,25 +168,22 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
             <div className="text-sm"><span className="text-xs font-bold">Component Group</span><p className="mt-1 rounded-lg border bg-slate-50 p-2">{independentRetest?family+' · GLT N/A':direct?'Cylinder · Direct Performance':fixedGroup==='Engine'?'Engine · GLT-E':'PT-PPM · GLT-PT'}</p></div>
           </div>
           <div className="rounded-lg border border-slate-200 p-3 space-y-3">
-            <label className="block text-xs font-bold">Search component / model
-              <input className="block w-full rounded border p-2 mt-1" placeholder="Search HD785-7, TORQFLOW..." value={search} onChange={e=>{setSearch(e.target.value);setModel('');setProductId('');}}/>
-            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-sm">Assembler · {family}
               <select aria-label="Assembler" className="block w-full rounded border p-2" value={assembler} onChange={e=>setAssembler(e.target.value)}><option value="">Select assembler</option>{assemblers.map(entry=><option key={entry.id}>{entry.name}</option>)}</select>
               {!assemblers.length&&<span className="text-xs text-slate-500">No active {family} assembler registered.</span>}
             </label>
-            <label className="block text-sm">Actual assembly date (WITA)
-              <input type="date" required={!independentRetest} value={assemblyDate} onChange={e=>setAssemblyDate(e.target.value)} className="block w-full rounded border p-2"/>
+            <label className="block text-sm">Finish Assembly (WITA)
+              <input type="datetime-local" required={!independentRetest} value={assemblyDate} onChange={e=>setAssemblyDate(e.target.value)} className="block w-full rounded border p-2"/>
             </label></div>
             <label className="block text-sm">Unit Model
               <select aria-label="Unit Model" className="block w-full rounded border p-2" required value={model} onChange={e=>{setModel(e.target.value);setProductId('');}}>
-                <option value="">Select unit model</option>{filteredModels.map(m=><option key={m}>{m}</option>)}
+                <option value="">Select unit model</option>{models.map(m=><option key={m}>{m}</option>)}
               </select>
             </label>
             <label className="block text-sm">Product Master
               <select aria-label="Product Master" className="block w-full rounded border p-2" required disabled={!model} value={productId} onChange={e=>setProductId(e.target.value)}>
-                <option value="">Select component model</option>{catalog.filter(p=>p.unitModel===model&&(!search||(`${p.unitModel} ${p.component}`).toLowerCase().includes(search.toLowerCase()))).map(p=><option key={p.id} value={p.id}>{p.component}</option>)}
+                <option value="">Select component model</option>{catalog.filter(p=>p.unitModel===model).map(p=><option key={p.id} value={p.id}>{p.component}</option>)}
               </select>
             </label>
             {ready&&!catalog.length&&<p className="text-sm text-amber-700">No active eligible product master records. Ask QA Master to review the catalog.</p>}
@@ -200,7 +194,7 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
           </div>
 
           {independentRetest&&<div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Retest reason *<textarea required rows={2} maxLength={4000} className="block w-full rounded border p-2" value={reason} onChange={e=>setReason(e.target.value)}/></label><label className="block text-sm">Previous JO / reference<input className="block w-full rounded border p-2" maxLength={160} value={previousReference} onChange={e=>setPreviousReference(e.target.value)}/></label></div>}
-          {/* Serial Number & Delivery Priority */}
+          {/* Serial Number */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-900 mb-1">
@@ -217,35 +211,6 @@ export const NewJoModal: React.FC<NewJoModalProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-900 mb-1">
-                Delivery Priority *
-              </label>
-              <div className="flex items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPriority('Normal')}
-                  className={`flex-1 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                    priority === 'Normal'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  Normal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPriority('Urgent')}
-                  className={`flex-1 py-2 text-xs font-bold rounded-lg border transition-colors ${
-                    priority === 'Urgent'
-                      ? 'bg-amber-500 text-white border-amber-600'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  Urgent
-                </button>
-              </div>
-            </div>
           </div>
 
           {/* Footer Actions */}

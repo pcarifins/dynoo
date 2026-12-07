@@ -87,7 +87,7 @@ try {
   await page.getByPlaceholder(/241000/).fill('WORKSHOP-UI');
   await page.getByLabel('Unit Model',{exact:true}).selectOption('HD785-7');
   await page.getByLabel('Product Master',{exact:true}).selectOption('pm-engine-hd7857-engineassy');
-  await page.getByLabel('Actual assembly date (WITA)').fill('2020-01-01');
+  await page.getByLabel('Finish Assembly (WITA)').fill('2020-01-01T14:35');
   await page.getByRole('button',{name:'Register Job Order'}).click();
   await page.getByRole('button',{name:'WORKSHOP-UI',exact:true}).waitFor();
   await page.getByRole('button',{name:'GLT Workspace'}).click();
